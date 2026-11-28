@@ -1,3 +1,5 @@
+import { randomUUIDv7 } from 'bun';
+import * as dt from '@reasonable-stack/datetime';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { f, from, into, t } from '../src';
 import { jane, minutesAgo, task, tasks, users } from './fixtures';
@@ -11,7 +13,7 @@ suite('column types', (fresh, adapter) => {
     ({ db, params } = await fresh());
   });
 
-  describe('t.uuidv7().generated()', () => {
+  describe('t.uuid().default(randomUUIDv7)', () => {
     test('is generated on insert', async () => {
       const [a, b] = await into(tasks).values([task(), task()]).insert(db);
 
@@ -52,16 +54,16 @@ suite('column types', (fresh, adapter) => {
 
   describe('t.timestamp()', () => {
     test('round-trips instants to the millisecond', async () => {
-      const scheduledTo = Temporal.Instant.from('2026-11-14T12:34:56.789Z');
+      const scheduledTo = dt.DateTime.parse('2026-11-14T12:34:56.789Z');
       const [row] = await into(tasks).values(task({ scheduledTo })).insert(db);
 
       expect(row!.scheduledTo).toEqual(scheduledTo);
       expect((await from(tasks).one(db))!.scheduledTo).toEqual(scheduledTo);
     });
 
-    test('truncates instants to the millisecond', async () => {
-      const scheduledTo = Temporal.Instant.from('2026-11-14T12:34:56.789999Z');
-      const truncated = Temporal.Instant.from('2026-11-14T12:34:56.789Z');
+    test('truncates ISO strings to the millisecond', async () => {
+      const scheduledTo = '2026-11-14T12:34:56.789999Z';
+      const truncated = dt.DateTime.parse('2026-11-14T12:34:56.789Z');
       const [row] = await into(tasks).values(task({ scheduledTo, events: [{ kind: 'scheduled', timestamp: scheduledTo }] })).insert(db);
 
       expect(row).toMatchObject({ scheduledTo: truncated, events: [{ timestamp: truncated }] });
@@ -74,8 +76,8 @@ suite('column types', (fresh, adapter) => {
         task({ scheduledTo: 0 }),
       ]).insert(db);
 
-      expect(a!.scheduledTo).toEqual(Temporal.Instant.from('2026-11-14T10:34:56.789Z'));
-      expect(b!.scheduledTo).toEqual(Temporal.Instant.fromEpochMilliseconds(0));
+      expect(a!.scheduledTo).toEqual(dt.DateTime.parse('2026-11-14T10:34:56.789Z'));
+      expect(b!.scheduledTo).toEqual(dt.DateTime.parse(0));
     });
 
     test('rejects ISO strings without an offset, and native dates', async () => {
@@ -84,14 +86,16 @@ suite('column types', (fresh, adapter) => {
     });
 
     test('compares instants, regardless of offset', async () => {
-      await into(tasks).values(task({ scheduledTo: Temporal.Instant.from('2026-11-14T12:00:00Z') })).insert(db);
+      await into(tasks).values(task({ scheduledTo: dt.DateTime.parse('2026-11-14T12:00:00Z') })).insert(db);
 
-      expect(await from(tasks).where(tasks.scheduledTo, '=', Temporal.Instant.from('2026-11-14T09:00:00-03:00')).count(db)).toBe(1);
-      expect(await from(tasks).where(tasks.scheduledTo, '<', Temporal.Instant.from('2026-11-14T12:00:00.001Z')).count(db)).toBe(1);
+      expect(await from(tasks).where(tasks.scheduledTo, '=', dt.DateTime.parse('2026-11-14T09:00:00-03:00')).count(db)).toBe(1);
+      expect(await from(tasks).where(tasks.scheduledTo, '<', dt.DateTime.parse('2026-11-14T12:00:00.001Z')).count(db)).toBe(1);
     });
 
     test('sends instants in UTC, to the millisecond', async () => {
-      const scheduledTo = Temporal.Instant.from('2026-11-14T09:34:56.789999-03:00');
+      // given as a string with an offset, it's validated into a `DateTime`
+      const scheduledTo = '2026-11-14T09:34:56.789999-03:00';
+      const instant = dt.DateTime.parse('2026-11-14T09:34:56.789-03:00');
       // what each database is sent for 2026-11-14T12:34:56.789Z
       const utc = { 'bun-sqlite': 1794659696789, 'bun-postgres': '2026-11-14T12:34:56.789Z' }[adapter.name];
 
@@ -101,10 +105,10 @@ suite('column types', (fresh, adapter) => {
       await from(tasks).update(db, { set: { scheduledTo } });
       expect(params.at(-1)).toContain(utc);
 
-      expect(await from(tasks).where(tasks.scheduledTo, '=', scheduledTo).count(db)).toBe(1);
+      expect(await from(tasks).where(tasks.scheduledTo, '=', instant).count(db)).toBe(1);
       expect(params.at(-1)).toContain(utc);
 
-      expect(await from(tasks).where(f`${tasks.scheduledTo} = ${scheduledTo}`.as(t.boolean())).count(db)).toBe(1);
+      expect(await from(tasks).where(f`${tasks.scheduledTo} = ${instant}`.as(t.boolean())).count(db)).toBe(1);
       expect(params.at(-1)).toContain(utc);
     });
 
@@ -112,8 +116,8 @@ suite('column types', (fresh, adapter) => {
     test('stores nested instants as ISO 8601 strings in UTC, with milliseconds', async () => {
       await into(tasks).values(task({
         events: [
-          { kind: 'scheduled', timestamp: Temporal.Instant.from('2026-11-14T09:34:56.789-03:00') },
-          { kind: 'queued', timestamp: Temporal.Instant.from('2026-11-14T12:34:57Z') },
+          { kind: 'scheduled', timestamp: dt.DateTime.parse('2026-11-14T09:34:56.789-03:00') },
+          { kind: 'queued', timestamp: dt.DateTime.parse('2026-11-14T12:34:57Z') },
         ],
       })).insert(db);
 
@@ -126,7 +130,7 @@ suite('column types', (fresh, adapter) => {
     });
 
     test('reads nested instants back', async () => {
-      const timestamp = Temporal.Instant.from('2026-11-14T09:00:00-03:00');
+      const timestamp = dt.DateTime.parse('2026-11-14T09:00:00-03:00');
       await into(tasks).values(task({ events: [{ kind: 'scheduled', timestamp }] })).insert(db);
 
       const row = await from(tasks).select({ events: tasks.events }).one(db);
@@ -156,9 +160,9 @@ suite('column types', (fresh, adapter) => {
       const [a, b] = await into(tasks).values([task(), task()]).insert(db);
       const after = Date.now();
 
-      expect(a!.createdAt).toBeInstanceOf(Temporal.Instant);
-      expect(a!.createdAt.epochMilliseconds).toBeGreaterThanOrEqual(before);
-      expect(a!.createdAt.epochMilliseconds).toBeLessThanOrEqual(after);
+      expect(a!.createdAt).toBeInstanceOf(dt.DateTime);
+      expect(a!.createdAt.epoch).toBeGreaterThanOrEqual(before);
+      expect(a!.createdAt.epoch).toBeLessThanOrEqual(after);
       expect(a!.createdAt).not.toBe(b!.createdAt);
     });
 
@@ -187,7 +191,7 @@ suite('column types', (fresh, adapter) => {
     });
   });
 
-  describe('embedded.one()', () => {
+  describe('t.embeds.one()', () => {
     test('round-trips an object, filling in its defaults', async () => {
       await into(tasks).values(task({ payload: { kind: 'Prune' } })).insert(db);
 
@@ -201,15 +205,15 @@ suite('column types', (fresh, adapter) => {
     });
   });
 
-  describe('embedded.many()', () => {
+  describe('t.embeds.many()', () => {
     test('round-trips a list of objects, filling in their defaults', async () => {
-      const timestamp = Temporal.Instant.from('2026-11-14T00:00:00.000Z');
+      const timestamp = dt.DateTime.parse('2026-11-14T00:00:00.000Z');
       await into(tasks).values(task({ events: [{ kind: 'scheduled' }, { kind: 'queued', data: { by: 'cron' }, timestamp }] })).insert(db);
 
       const [scheduled, queued] = (await from(tasks).one(db))!.events;
 
       expect(scheduled).toMatchObject({ kind: 'scheduled', data: {} });
-      expect(scheduled!.timestamp).toBeInstanceOf(Temporal.Instant);
+      expect(scheduled!.timestamp).toBeInstanceOf(dt.DateTime);
       expect(queued).toEqual({ kind: 'queued', data: { by: 'cron' }, timestamp });
     });
 

@@ -1,3 +1,4 @@
+import { randomUUIDv7 } from 'bun';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { from, into, t, table } from '../src';
 import { alter, create, createMigrator, drop, exec, file, run } from '../src/experimental-migrations';
@@ -309,7 +310,7 @@ suite('alter.table', (fresh, { columnsOf, tablesOf, indexesOf }) => {
   });
 
   test('adds a nullable column, null for the rows already there', async () => {
-    await alter.table('tasks').addColumn('created_by', t.uuidv7().nullable()).run(db);
+    await alter.table('tasks').addColumn('created_by', t.uuid().nullable()).run(db);
 
     expect(await columnsOf(db, 'tasks')).toContain('created_by');
     expect(await read('SELECT "created_by" FROM "tasks"')).toEqual([{ created_by: null }, { created_by: null }]);
@@ -330,7 +331,7 @@ suite('alter.table', (fresh, { columnsOf, tablesOf, indexesOf }) => {
   test('backfills with values encoded like the column stores them', async () => {
     await alter.table('tasks').addColumn('flagged', t.boolean(), { backfill: true }).run(db);
 
-    const flagged = table('tasks', { id: t.uuidv7().generated().primaryKey(), flagged: t.boolean() });
+    const flagged = table('tasks', { id: t.uuid().default(randomUUIDv7).primaryKey(), flagged: t.boolean() });
 
     expect((await from(flagged).select({ flagged: flagged.flagged }).all(db))).toEqual([{ flagged: true }, { flagged: true }]);
   });
@@ -362,7 +363,7 @@ suite('alter.table', (fresh, { columnsOf, tablesOf, indexesOf }) => {
 
   test('applies every change, in order', async () => {
     await alter.table('tasks')
-      .addColumn('created_by', t.uuidv7().nullable())
+      .addColumn('created_by', t.uuid().nullable())
       .addColumn('max_retries', t.integer().default(3), { backfill: 3 })
       .renameColumn('created_at', 'inserted_at')
       .dropColumn('updated_at')

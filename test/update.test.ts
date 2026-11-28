@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import { beforeEach, expect, test } from 'bun:test';
 import { exp, from, into } from '../src';
 import { type Task, minutesAgo, minutesFromNow, task, tasks } from './fixtures';
@@ -17,7 +18,7 @@ suite('update', (fresh) => {
     ]).insert(db)) as [Task, Task];
   });
 
-  const query = () => from(tasks).where(tasks.scheduledTo, '<', Temporal.Now.instant());
+  const query = () => from(tasks).where(tasks.scheduledTo, '<', dt.nowUTC());
 
   test('sets and increments the matching rows', async () => {
     await query().update(db, { set: { status: 'running' }, inc: { attempts: 1 } });

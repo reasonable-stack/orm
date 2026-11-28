@@ -1,21 +1,31 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
-import type { Codec, Dialect, IDatabase, ILogger, Primitive, Row } from './core.js';
+import * as dt from '@reasonable-stack/datetime';
+import { raise } from './utils.js';
+import type { Codec, Column, Dialect, IDatabase, ILogger, Primitive, Row } from './core.js';
 
-const TYPES: Record<Primitive, string> = {
+const TYPES: Record<Exclude<Primitive, 'VECTOR'>, string> = {
   BIGINT:    'INTEGER',
   BINARY:    'BLOB',
   BOOLEAN:   'INTEGER',
-  CITEXT:    'TEXT COLLATE NOCASE',
   DATE:      'TEXT',
   DECIMAL:   'NUMERIC',
   FLOAT:     'REAL',
   INTEGER:   'INTEGER',
   JSON:      'TEXT',
-  SEQUENCE:  'INTEGER',
   STRING:    'TEXT',
   TEXT:      'TEXT',
   TIMESTAMP: 'INTEGER',
   UUID:      'TEXT',
+};
+
+const noVectors = (col?: Column): never => {
+  throw new Error(`SQLite has no vector type${col ? `, column "${col.name}" can't be one` : ''}`);
+};
+
+const type = (col: Column) => {
+  if (col.type === 'VECTOR') return noVectors(col);
+  if (col.type === 'STRING' && col.caseInsensitive) return 'TEXT COLLATE NOCASE';
+  return TYPES[col.type];
 };
 
 const identity = <T>() => ({
@@ -47,12 +57,10 @@ const jsonOf = (sql: string, type: Primitive) => {
 const dialect: Dialect = {
   name: 'sqlite',
   placeholder: () => '?',
-  type: (col) => TYPES[col.type],
-  generated: (col) => {
-    if (col.type === 'SEQUENCE' && col.primaryKey) return 'AUTOINCREMENT';
-    if (col.type === 'SEQUENCE') throw new Error(`SQLite can only generate sequences for primary keys, column "${col.name}" isn't one`);
-    return undefined;
-  },
+  type,
+  autoincrement: (col) => col.primaryKey
+    ? 'AUTOINCREMENT'
+    : raise(`SQLite can only autoincrement primary keys, column "${col.name}" isn't one`),
   // LIKE already ignores the case of ASCII letters
   operators: { 'ILIKE': 'LIKE', 'NOT ILIKE': 'NOT LIKE' },
   jsonOf,
@@ -70,17 +78,16 @@ const dialect: Dialect = {
     BIGINT:    { encode: (value: bigint) => value, decode: (value: number | bigint) => BigInt(value) },
     BINARY:    { encode: (value: Uint8Array) => value, decode: (value: Uint8Array) => new Uint8Array(value) },
     BOOLEAN:   { encode: (value: boolean) => (value ? 1 : 0), decode: (value: number | bigint) => Number(value) === 1 },
-    CITEXT:    identity<string>(),
-    DATE:      { encode: (value: Temporal.PlainDate) => value.toString(), decode: (value: string) => Temporal.PlainDate.from(value) },
+    DATE:      { encode: (value: dt.Date) => value.toISOString(), decode: (value: string) => dt.Date.parse(value) },
     DECIMAL:   numeric,
     FLOAT:     numeric,
     INTEGER:   numeric,
     JSON:      { encode: (value) => JSON.stringify(value), decode: (value: string) => JSON.parse(value) },
-    SEQUENCE:  numeric,
     STRING:    identity<string>(),
     TEXT:      identity<string>(),
-    TIMESTAMP: { encode: (value: Temporal.Instant) => value.epochMilliseconds, decode: (value: number | bigint) => Temporal.Instant.fromEpochMilliseconds(Number(value)) },
+    TIMESTAMP: { encode: (value: dt.DateTime) => value.epoch, decode: (value: number | bigint) => dt.DateTime.parse(Number(value)) },
     UUID:      identity<string>(),
+    VECTOR:    { encode: () => noVectors(), decode: () => noVectors() },
   },
 };
 

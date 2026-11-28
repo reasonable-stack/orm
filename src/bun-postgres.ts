@@ -1,21 +1,21 @@
 import { SQL, type TransactionSQL } from 'bun';
+import * as dt from '@reasonable-stack/datetime';
 import type { Codec, Column, Dialect, IDatabase, ILogger, Primitive, Row } from './core.js';
 
 const TYPES: Record<Primitive, (col: Column) => string> = {
   BIGINT:    () => 'BIGINT',
   BINARY:    () => 'BYTEA',
   BOOLEAN:   () => 'BOOLEAN',
-  CITEXT:    () => 'CITEXT',
   DATE:      () => 'DATE',
   DECIMAL:   ({ precision, scale }) => precision !== undefined && scale !== undefined ? `NUMERIC(${precision}, ${scale})` : 'NUMERIC',
   FLOAT:     () => 'DOUBLE PRECISION',
   INTEGER:   () => 'BIGINT',
   JSON:      () => 'JSONB',
-  SEQUENCE:  () => 'BIGINT',
-  STRING:    ({ length = 255 }) => `VARCHAR(${length})`,
+  STRING:    ({ length = 255, caseInsensitive }) => caseInsensitive ? 'CITEXT' : `VARCHAR(${length})`,
   TEXT:      () => 'TEXT',
   TIMESTAMP: () => 'TIMESTAMPTZ',
   UUID:      () => 'UUID',
+  VECTOR:    ({ dimensions }) => `VECTOR(${dimensions})`,
 };
 
 const identity = <T>() => ({
@@ -37,7 +37,6 @@ const CASTS: Partial<Record<Primitive, string>> = {
   DECIMAL:  'NUMERIC',
   FLOAT:    'DOUBLE PRECISION',
   INTEGER:  'DOUBLE PRECISION',
-  SEQUENCE: 'BIGINT',
 };
 
 const jsonPath = (path: string[]) => `'{${path.map(key => `"${key.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\'', '\'\'')}"`).join(',')}}'`;
@@ -66,9 +65,7 @@ const dialect: Dialect = {
   name: 'postgres',
   placeholder: (index) => `$${index}`,
   type: (col) => TYPES[col.type](col),
-  generated: (col) => col.type === 'SEQUENCE'
-    ? 'GENERATED ALWAYS AS IDENTITY'
-    : undefined,
+  autoincrement: () => 'GENERATED ALWAYS AS IDENTITY',
   json,
   operators: {},
   // `i` picks the case-insensitive operator, and flags that only change how
@@ -87,17 +84,17 @@ const dialect: Dialect = {
     BIGINT:    { encode: (value: bigint) => value, decode: (value: string | bigint) => BigInt(value) },
     BINARY:    { encode: (value: Uint8Array) => value, decode: (value: Uint8Array) => new Uint8Array(value) },
     BOOLEAN:   identity<boolean>(),
-    CITEXT:    identity<string>(),
-    DATE:      { encode: (value: Temporal.PlainDate) => value.toString(), decode: (value: Date | string) => Temporal.PlainDate.from(value instanceof Date ? value.toISOString().slice(0, 10) : value) },
+    DATE:      { encode: (value: dt.Date) => value.toISOString(), decode: (value: Date | string) => dt.Date.parse(value instanceof Date ? value.toISOString().slice(0, 10) : value) },
     DECIMAL:   numeric,
     FLOAT:     numeric,
     INTEGER:   numeric,
     JSON:      identity<unknown>(),
-    SEQUENCE:  numeric,
     STRING:    identity<string>(),
     TEXT:      identity<string>(),
-    TIMESTAMP: { encode: (value: Temporal.Instant) => value.toString({ fractionalSecondDigits: 3 }), decode: (value: Date | string) => Temporal.Instant.fromEpochMilliseconds(new Date(value).getTime()) },
+    TIMESTAMP: { encode: (value: dt.DateTime) => value.toISOString(), decode: (value: Date | string) => dt.DateTime.parse(new Date(value).getTime()) },
     UUID:      identity<string>(),
+    // pgvector reads and writes vectors as text, e.g. `[1,2,3]`
+    VECTOR:    { encode: (value: number[]) => JSON.stringify(value), decode: (value: string) => JSON.parse(value) },
   },
 };
 

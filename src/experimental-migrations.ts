@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import {
   type Column,
   type ColumnBuilder,
@@ -212,7 +213,7 @@ class AlterTable implements Runnable {
     const col = { ...type.props, key: name, name } as unknown as Column;
 
     if (col.primaryKey) raise(`"${name}" can't be added as a primary key`);
-    if (col.generated) raise(`"${name}" can't be added as a generated column`);
+    if (col.autoincrement) raise(`"${name}" can't be added as an autoincrement column`);
     if (col.unique) raise(`"${name}" can't be added as a unique column, add a unique index instead`);
     if (!col.nullable && options === undefined) raise(`"${name}" isn't nullable, so it needs a backfill for the rows already in "${this.name}"`);
 
@@ -286,7 +287,7 @@ const createMigrator = (migrations: Record<string, Migration>): Migration => asy
       await migrations[id]!(tx);
       await runStatement(tx, statement(
         `INSERT INTO "schema_migrations" ("id", "timestamp") VALUES (${dialect.placeholder(1)}, ${dialect.placeholder(2)})`,
-        [id, encode(dialect, timestampColumn, Temporal.Now.instant())],
+        [id, encode(dialect, timestampColumn, dt.nowUTC())],
       ));
     });
   }

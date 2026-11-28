@@ -1,11 +1,13 @@
+import { randomUUIDv7 } from 'bun';
+import * as dt from '@reasonable-stack/datetime';
 import { z } from 'zod/v4';
-import { type Infer, defineType, embedded, table, t } from '../src';
+import { type Infer, table, t } from '../src';
 import { create, createMigrator } from '../src/experimental-migrations';
 
 // ─── custom types ────────────────────────────────────────────────────────────
 
 export const tc = {
-  email: () => defineType({ primitive: 'STRING', schema: z.email() }),
+  email: t.custom({ primitive: 'STRING', schema: z.email() }),
 };
 
 // ─── schema ──────────────────────────────────────────────────────────────────
@@ -19,23 +21,23 @@ export type TaskUpdate = Infer<typeof tasks, 'update'>;
 
 // the oracle's tasks, plus the columns the rest of the suite leans on
 export const tasks = table('tasks', {
-  id: t.uuidv7().generated().primaryKey(),
-  parentId: t.uuidv7().nullable(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
+  parentId: t.uuid().nullable(),
   status: t.enum(['scheduled', 'queued', 'running', 'succeeded', 'failed', 'canceled']),
   attempts: t.integer().unsigned().default(0),
   maxAttempts: t.integer().unsigned().default(3),
-  payload: embedded.one({
+  payload: t.embeds.one({
     kind: t.string(),
     params: t.record().default({}),
   }),
-  events: embedded.many({
+  events: t.embeds.many({
     kind: t.enum(['scheduled', 'queued', 'started', 'succeeded', 'failed', 'canceled', 'rescued']),
     data: t.record().default({}),
-    timestamp: t.timestamp().default(() => Temporal.Now.instant()),
+    timestamp: t.timestamp().default(dt.nowUTC),
   }),
-  createdAt: t.timestamp().default(() => Temporal.Now.instant()),
-  updatedAt: t.timestamp().default(() => Temporal.Now.instant()),
-  scheduledTo: t.timestamp().default(() => Temporal.Now.instant()),
+  createdAt: t.timestamp().default(dt.nowUTC),
+  updatedAt: t.timestamp().default(dt.nowUTC),
+  scheduledTo: t.timestamp().default(dt.nowUTC),
 });
 
 export type User = Infer<typeof users>;
@@ -43,12 +45,12 @@ export type UserInsert = Infer<typeof users, 'insert'>;
 export type UserUpdate = Infer<typeof users, 'update'>;
 
 export const users = table('users', {
-  id: t.uuidv7().generated().primaryKey(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
   name: t.string(),
   email: tc.email(),
   logins: t.integer().unsigned().default(0),
-  createdAt: t.timestamp().default(() => Temporal.Now.instant()),
-  updatedAt: t.timestamp().default(() => Temporal.Now.instant()),
+  createdAt: t.timestamp().default(dt.nowUTC),
+  updatedAt: t.timestamp().default(dt.nowUTC),
   lastLoggedInAt: t.timestamp().nullable(),
 });
 
@@ -67,10 +69,8 @@ export const migrate = createMigrator({
 
 // ─── rows ────────────────────────────────────────────────────────────────────
 
-// instants to the millisecond, as they are stored
-const now = () => Temporal.Instant.fromEpochMilliseconds(Date.now());
-export const minutesAgo = (n: number) => now().subtract({ minutes: n });
-export const minutesFromNow = (n: number) => now().add({ minutes: n });
+export const minutesAgo = (n: number) => dt.nowUTC().sub(dt.minutes(n));
+export const minutesFromNow = (n: number) => dt.nowUTC().add(dt.minutes(n));
 
 // the smallest valid task, overridable field by field
 export const task = (overrides: Partial<TaskInsert> = {}): TaskInsert => ({

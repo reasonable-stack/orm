@@ -1,5 +1,6 @@
+import * as dt from '@reasonable-stack/datetime';
 import { beforeEach, expect, test } from 'bun:test';
-import { embedded, exp, f, from, into, t } from '../src';
+import { exp, f, from, into, t } from '../src';
 import { type Task, minutesAgo, minutesFromNow, task, tasks, users } from './fixtures';
 import { type Database, type Equals, assert, suite } from './helpers';
 
@@ -42,14 +43,14 @@ suite('typed fragments', (fresh) => {
   });
 
   test('read embedded fields by the fields declared', async () => {
-    const events = embedded.many({ kind: t.string(), timestamp: t.timestamp() });
+    const events = t.embeds.many({ kind: t.string(), timestamp: t.timestamp() });
     const rows = await byAttempts.select({ events: f`${tasks.events}`.as(events) }).all(db);
 
     expect(rows).toEqual([past, future].map(row => ({ events: row.events.map(({ kind, timestamp }) => ({ kind, timestamp })) })));
   });
 
   test('encode the values they are compared with like a column of that type', async () => {
-    expect(await from(tasks).where(f`${tasks.scheduledTo}`.as(t.timestamp()), '<', Temporal.Now.instant()).all(db)).toEqual([past]);
+    expect(await from(tasks).where(f`${tasks.scheduledTo}`.as(t.timestamp()), '<', dt.nowUTC()).all(db)).toEqual([past]);
   });
 
   test('are conditions when read as booleans', async () => {
@@ -62,12 +63,12 @@ suite('typed fragments', (fresh) => {
       .select({ all: exp.collect({ at: f`${tasks.scheduledTo}`.as(t.timestamp()) }) })
       .all(db);
 
-    expect(row!.all.map(item => item.at).sort(Temporal.Instant.compare)).toEqual([past.scheduledTo, future.scheduledTo]);
+    expect(row!.all.map(item => item.at).sort(dt.compare)).toEqual([past.scheduledTo, future.scheduledTo]);
   });
 
   test('take instants and dates as parameters, instants in UTC', async () => {
-    const at = Temporal.Instant.from('2026-11-14T09:34:56.789-03:00');
-    const day = Temporal.PlainDate.from('2026-11-14');
+    const at = dt.DateTime.parse('2026-11-14T09:34:56.789-03:00');
+    const day = dt.Date.parse('2026-11-14');
 
     const row = await from(tasks).limit(1).select({
       at: f`${at}`.as(t.timestamp()),
@@ -99,7 +100,7 @@ export const typeChecks = async (db: Database) => {
     status: f`${tasks.status}`.as(t.enum(['scheduled', 'queued'])),
   }).all(db);
 
-  assert<Equals<typeof typed, { doubled: number, at: Temporal.Instant, maybe: number | null, status: 'scheduled' | 'queued' }[]>>();
+  assert<Equals<typeof typed, { doubled: number, at: dt.DateTime, maybe: number | null, status: 'scheduled' | 'queued' }[]>>();
 
   from(tasks).where(f`${tasks.attempts} * 2`.as(t.integer()), '>', 2);
   from(tasks).where(exp.not(f`${tasks.attempts} > ${0}`.as(t.boolean())));

@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import { describe, expect, test } from 'bun:test';
 import { table, t } from '../src';
 import { type EventKind, type Status, type Task, type TaskInsert, type TaskUpdate, type User, type UserInsert, type UserUpdate, tasks, users } from './fixtures';
@@ -71,10 +72,10 @@ assert<Equals<Task, {
   attempts: number;
   maxAttempts: number;
   payload: { kind: string; params: Record<string, unknown> };
-  events: { kind: EventKind; data: Record<string, unknown>; timestamp: Temporal.Instant }[];
-  createdAt: Temporal.Instant;
-  updatedAt: Temporal.Instant;
-  scheduledTo: Temporal.Instant;
+  events: { kind: EventKind; data: Record<string, unknown>; timestamp: dt.DateTime }[];
+  createdAt: dt.DateTime;
+  updatedAt: dt.DateTime;
+  scheduledTo: dt.DateTime;
 }>>();
 
 assert<Equals<User, {
@@ -82,20 +83,20 @@ assert<Equals<User, {
   name: string;
   email: string;
   logins: number;
-  createdAt: Temporal.Instant;
-  updatedAt: Temporal.Instant;
-  lastLoggedInAt: Temporal.Instant | null;
+  createdAt: dt.DateTime;
+  updatedAt: dt.DateTime;
+  lastLoggedInAt: dt.DateTime | null;
 }>>();
 
-// inserts require columns with neither a default nor `nullable()`, and leave generated ones out
+// inserts require columns with neither a default nor `nullable()`
 assert<Equals<RequiredKeys<TaskInsert>, 'status' | 'payload' | 'events'>>();
-assert<Equals<OptionalKeys<TaskInsert>, 'parentId' | 'attempts' | 'maxAttempts' | 'createdAt' | 'updatedAt' | 'scheduledTo'>>();
+assert<Equals<OptionalKeys<TaskInsert>, 'id' | 'parentId' | 'attempts' | 'maxAttempts' | 'createdAt' | 'updatedAt' | 'scheduledTo'>>();
 assert<Equals<RequiredKeys<TaskInsert['payload']>, 'kind'>>();
 assert<Equals<OptionalKeys<TaskInsert['payload']>, 'params'>>();
 assert<Equals<RequiredKeys<TaskInsert['events'][number]>, 'kind'>>();
 assert<Equals<OptionalKeys<TaskInsert['events'][number]>, 'data' | 'timestamp'>>();
 assert<Equals<RequiredKeys<UserInsert>, 'name' | 'email'>>();
-assert<Equals<OptionalKeys<UserInsert>, 'logins' | 'createdAt' | 'updatedAt' | 'lastLoggedInAt'>>();
+assert<Equals<OptionalKeys<UserInsert>, 'id' | 'logins' | 'createdAt' | 'updatedAt' | 'lastLoggedInAt'>>();
 
 // nullable columns take null
 const _orphan: TaskInsert = { status: 'queued', payload: { kind: 'Prune' }, events: [], parentId: null };

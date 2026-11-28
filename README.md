@@ -6,15 +6,17 @@ It's a type-safe query builder for [Bun](https://bun.sh), with adapters for
 SQLite and PostgreSQL.
 
 ```ts
+import { nowUTC } from '@reasonable-stack/datetime';
 import { from, into, table, t } from '@reasonable-stack/orm';
 import * as sqlite from '@reasonable-stack/orm/bun-sqlite';
 import { create } from '@reasonable-stack/orm/experimental-migrations';
+import { randomUUIDv7 } from 'bun';
 
 const users = table('users', {
-  id: t.uuidv7().generated().primaryKey(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
   name: t.string(),
-  email: t.citext().unique(),
-  createdAt: t.timestamp().default(() => Temporal.Now.instant()),
+  email: t.string({ caseInsensitive: true }).unique(),
+  createdAt: t.timestamp().default(nowUTC),
 });
 
 const db = sqlite.connect('./db.sqlite');
@@ -42,7 +44,6 @@ const jane = await from(users)
 - [Connecting](#connecting)
 - [Tables](#tables)
   - [Custom types](#custom-types)
-  - [Hooks and timestamps](#hooks-and-timestamps)
 - [Migrations](#migrations)
 - [Insert](#insert)
   - [On conflict](#on-conflict)
@@ -69,9 +70,10 @@ const jane = await from(users)
 bun add @reasonable-stack/orm
 ```
 
-Requires Bun 1.4.4 or later, which ships `Temporal`: timestamps are read as
-`Temporal.Instant`s, and dates as `Temporal.PlainDate`s. Types need TypeScript
-6.0 or later, with `Temporal` in `lib` (e.g. `"lib": ["ESNext"]`).
+Requires Bun 1.4.4 or later, and TypeScript 6.0 or later for the types.
+Timestamps are read as `DateTime`s, and dates as `Date`s, of
+[`@reasonable-stack/datetime`](https://www.npmjs.com/package/@reasonable-stack/datetime),
+which is installed along with it.
 
 
 ## Connecting
@@ -96,31 +98,33 @@ methods.
 ## Tables
 
 ```ts
-import { embedded, table, t, type Infer } from '@reasonable-stack/orm';
+import { nowUTC } from '@reasonable-stack/datetime';
+import { table, t, type Infer } from '@reasonable-stack/orm';
+import { randomUUIDv7 } from 'bun';
 
 const tasks = table('tasks', {
-  id: t.uuidv7().generated().primaryKey(),
-  parentId: t.uuidv7().nullable(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
+  parentId: t.uuid().nullable(),
   status: t.enum(['scheduled', 'running', 'succeeded', 'failed']),
   attempts: t.integer().unsigned().default(0),
   maxAttempts: t.integer().unsigned().default(3),
-  payload: embedded.one({
+  payload: t.embeds.one({
     kind: t.string(),
     params: t.record().default({}),
   }),
-  events: embedded.many({
+  events: t.embeds.many({
     kind: t.string(),
-    timestamp: t.timestamp().default(() => Temporal.Now.instant()),
-  }),
-  scheduledTo: t.timestamp().default(() => Temporal.Now.instant()),
+    timestamp: t.timestamp().default(nowUTC),
+  }).default([]),
+  scheduledTo: t.timestamp().default(nowUTC),
 });
 
 const users = table('users', {
-  id: t.uuidv7().generated().primaryKey(),
-  name: t.string(),
-  email: t.citext().unique(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
+  name: t.string({ length: 36 }),
+  email: t.string({ caseInsensitive: true }).unique(),
   logins: t.integer().unsigned().default(0),
-  createdAt: t.timestamp().default(() => Temporal.Now.instant()),
+  createdAt: t.timestamp().default(nowUTC),
   lastLoggedInAt: t.timestamp().nullable(),
 });
 
@@ -132,108 +136,93 @@ type TaskUpdate = Infer<typeof tasks, 'update'>; // what `set` takes
 Keys are camelCase in TypeScript and snake_case in the database
 (`scheduledTo` → `scheduled_to`).
 
-| builder                            | TS type                   | postgres           | sqlite                  |
-| :--------------------------------- | :------------------------ | :----------------- | :---------------------- |
-| `t.bigint()`                       | `bigint`                  | `BIGINT`           | `INTEGER`               |
-| `t.binary()`                       | `Uint8Array`              | `BYTEA`            | `BLOB`                  |
-| `t.boolean()`                      | `boolean`                 | `BOOLEAN`          | `INTEGER`               |
-| `t.citext()`                       | `string`                  | `CITEXT`           | `TEXT COLLATE NOCASE`   |
-| `t.date()`                         | `Temporal.PlainDate`      | `DATE`             | `TEXT`                  |
-| `t.decimal({ precision, scale }?)` | `number`                  | `NUMERIC(p, s)`    | `NUMERIC`               |
-| `t.enum([...values])`              | union of values           | `VARCHAR(n)`       | `TEXT`                  |
-| `t.float()`                        | `number`                  | `DOUBLE PRECISION` | `REAL`                  |
-| `t.integer()`                      | `number`                  | `BIGINT`           | `INTEGER`               |
-| `t.json(schema)`                   | schema's output           | `JSONB`            | `TEXT`                  |
-| `t.record()`                       | `Record<string, unknown>` | `JSONB`            | `TEXT`                  |
-| `t.sequence()`                     | `number`                  | `BIGINT` identity  | `INTEGER` autoincrement |
-| `t.string({ size? })`              | `string`                  | `VARCHAR(size)`    | `TEXT`                  |
-| `t.text()`                         | `string`                  | `TEXT`             | `TEXT`                  |
-| `t.timestamp()`                    | `Temporal.Instant`        | `TIMESTAMPTZ`      | `INTEGER`               |
-| `t.uuidv7()`                       | `string`                  | `UUID`             | `TEXT`                  |
-| `embedded.one({ ... })`            | an object                 | `JSONB`            | `TEXT`                  |
-| `embedded.many({ ... })`           | an array of objects       | `JSONB`            | `TEXT`                  |
+| builder                               | TS type                   | postgres             | sqlite                |
+| :------------------------------------ | :------------------------ | :------------------- | :-------------------- |
+| `t.bigint()`                          | `bigint`                  | `BIGINT`             | `INTEGER`             |
+| `t.binary()`                          | `Uint8Array`              | `BYTEA`              | `BLOB`                |
+| `t.boolean()`                         | `boolean`                 | `BOOLEAN`            | `INTEGER`             |
+| `t.custom({ ... })()`                 | the schema's output       | its primitive's      | its primitive's       |
+| `t.date()`                            | `Date`                    | `DATE`               | `TEXT`                |
+| `t.decimal({ precision, scale }?)`    | `number`                  | `NUMERIC(p, s)`      | `NUMERIC`             |
+| `t.enum([...values])`                 | union of values           | `VARCHAR(n)`         | `TEXT`                |
+| `t.float()`                           | `number`                  | `DOUBLE PRECISION`   | `REAL`                |
+| `t.integer()`                         | `number`                  | `BIGINT`             | `INTEGER`             |
+| `t.json(schema)`                      | schema's output           | `JSONB`              | `TEXT`                |
+| `t.record()`                          | `Record<string, unknown>` | `JSONB`              | `TEXT`                |
+| `t.string({ length? })`               | `string`                  | `VARCHAR(length)`    | `TEXT`                |
+| `t.string({ caseInsensitive: true })` | `string`                  | `CITEXT`             | `TEXT COLLATE NOCASE` |
+| `t.text()`                            | `string`                  | `TEXT`               | `TEXT`                |
+| `t.timestamp()`                       | `DateTime`                | `TIMESTAMPTZ`        | `INTEGER`             |
+| `t.uuid()`                            | `string`                  | `UUID`               | `TEXT`                |
+| `t.vector({ dimensions })`            | `number[]`                | `VECTOR(dimensions)` | throws                |
+| `t.embeds.one({ ... })`               | an object                 | `JSONB`              | `TEXT`                |
+| `t.embeds.many({ ... })`              | an array of objects       | `JSONB`              | `TEXT`                |
 
-| modifier         | effect                                                                                        |
-| :--------------- | :-------------------------------------------------------------------------------------------- |
-| `.primaryKey()`  | primary key                                                                                   |
-| `.nullable()`    | accepts `null`, optional on insert                                                            |
-| `.default(v)`    | value or function used when omitted on insert                                                 |
-| `.unique()`      | unique constraint                                                                             |
-| `.generated()`   | a UUIDv7 generated on insert (`t.uuidv7()`)                                                   |
-| `.unsigned()`    | rejects negatives (`t.integer()`)                                                             |
-| `.on(event, fn)` | set to `fn()` on `'insert'` or `'update'` when not given (see [hooks](#hooks-and-timestamps)) |
+| modifier           | effect                                                   |
+| :----------------- | :------------------------------------------------------- |
+| `.primaryKey()`    | primary key                                              |
+| `.nullable()`      | accepts `null`, optional on insert                       |
+| `.default(v)`      | value or function used when omitted on insert            |
+| `.unique()`        | unique constraint                                        |
+| `.autoincrement()` | counted up by the database (`t.integer()`, `t.bigint()`) |
+| `.unsigned()`      | rejects negatives (`t.integer()`)                        |
 
-`t.timestamp()` values are `Temporal.Instant`s, to the millisecond: finer
-ones (`Temporal.Now.instant()` has microseconds) are truncated on the way in,
-so that every database reads back the same values. They're stored in UTC
-(including those interpolated into a fragment, or nested in an embedded
-document), so the database's time zone never matters. They also take ISO 8601
-strings with an offset (`'2026-11-14T09:00:00-03:00'`) and epoch milliseconds,
-but not native `Date`s. `t.date()` values are `Temporal.PlainDate`s, and also
-take `YYYY-MM-DD` strings.
+`t.timestamp()` values are `DateTime`s, which are always in UTC, to the
+millisecond. They also take ISO 8601 strings with an offset
+(`'2026-11-14T09:00:00-03:00'`), which are converted to UTC and truncated to the
+millisecond, and epoch milliseconds. Native `Date`s aren't taken. They're
+stored in UTC, so the database's time zone never matters. `t.date()` values
+are `Date`s of `@reasonable-stack/datetime`, and also take `YYYY-MM-DD` strings.
 
-`t.string()` holds up to 255 characters unless given a `size`, and
-`t.enum()`'s `n` is the length of its longest value. `t.sequence()` can only
-be the primary key on sqlite. `t.json()` takes any
-[Standard Schema](https://standardschema.dev) (zod, valibot, arktype, ...).
-`t.citext()` needs `CREATE EXTENSION citext` on postgres (see
-[migrations](#migrations)).
+`t.string()` holds up to 255 characters unless given a `length`, and
+`t.enum()`'s `n` is its longest value's length. `caseInsensitive` strings
+compare case-insensitively. They need `CREATE EXTENSION citext` on postgres
+(see [migrations](#migrations)), where they're `CITEXT`, which has no length of
+its own: the length is still checked before any SQL runs. `t.vector()` needs
+the [pgvector](https://github.com/pgvector/pgvector) extension on postgres
+(`CREATE EXTENSION vector`), and throws on sqlite, which has no vector type.
+`t.json()` takes any [Standard Schema](https://standardschema.dev) (zod,
+valibot, arktype, ...).
+
+`.autoincrement()` columns are counted up by the database, so inserts and
+updates take no value of them. On sqlite, only the primary key can
+autoincrement.
 
 ### Custom types
 
+`t.custom()` defines a type of your own. You give it a primitive the database
+stores it as, a [Standard Schema](https://standardschema.dev) that validates
+its values, and the primitive's options. It returns a function you call like
+the built-in types, each call a new column:
+
 ```ts
-import { defineType } from '@reasonable-stack/orm';
 import { z } from 'zod';
 
-const email = () => defineType({ primitive: 'STRING', schema: z.email() });
+const tc = {
+  email: t.custom({
+    primitive: 'STRING',
+    schema: z.email(),
+    options: { caseInsensitive: true, length: 255 },
+  }),
+};
 
 const contacts = table('contacts', {
-  id: t.uuidv7().generated().primaryKey(),
-  email: email(),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
+  email: tc.email().unique(),
+  backup: tc.email().nullable(),
 });
 ```
 
-### Hooks and timestamps
+| primitive                                                                             | options                                                   |
+| :------------------------------------------------------------------------------------ | :-------------------------------------------------------- |
+| `STRING`                                                                              | `{ length?, caseInsensitive? }`, `length` defaults to 255 |
+| `DECIMAL`                                                                             | `{ precision, scale }?`                                   |
+| `VECTOR`                                                                              | `{ dimensions }`, required                                |
+| `BIGINT` `BINARY` `BOOLEAN` `DATE` `FLOAT` `INTEGER` `JSON` `TEXT` `TIMESTAMP` `UUID` | none                                                      |
 
-`.on(event, fn)` sets a column to `fn()` on every `'insert'` or `'update'` of a
-row that gives it no value of its own, an upsert's `DO UPDATE` included. A
-column can take a hook on each event:
-
-```ts
-const now = () => Temporal.Now.instant();
-
-const posts = table('posts', {
-  id: t.uuidv7().generated().primaryKey(),
-  title: t.string(),
-  createdAt: t.timestamp().on('insert', now),
-  updatedAt: t.timestamp().on('insert', now).on('update', now),
-});
-```
-
-`t.timestamps()` is a shorthand for those two columns, spread into the table.
-Their keys default to `createdAt` and `updatedAt`, and can be renamed:
-
-```ts
-const posts = table('posts', {
-  id: t.uuidv7().generated().primaryKey(),
-  title: t.string(),
-  ...t.timestamps(), // createdAt + updatedAt
-});
-
-const comments = table('comments', {
-  id: t.uuidv7().generated().primaryKey(),
-  ...t.timestamps({ createdAt: 'insertedAt', updatedAt: 'lastChangedAt' }),
-});
-```
-
-A value of the row's own wins over the hook's: given to `.values()` on insert,
-or set, incremented or replaced on update. Columns a hook sets are optional
-in what its event takes (`Infer<typeof posts, 'insert'>`), so imports and
-backfills can still set `createdAt` and `updatedAt` themselves.
-
-Hooks are called once per row, and their values are validated like any other.
-They don't count as changes: an update with nothing else to `set` or `inc`
-still throws. Embedded fields take no hooks.
+A value has to pass the schema, and then also fit the column: a `STRING`'s
+length, a `VECTOR`'s dimensions. Options are checked when the type is
+defined, so a typo throws right away.
 
 
 ## Migrations
@@ -248,6 +237,7 @@ import { create, createMigrator, exec } from '@reasonable-stack/orm/experimental
 const migrate = createMigrator({
   '0001': async (db) => {
     if (db.dialect.name === 'postgres') await exec('CREATE EXTENSION IF NOT EXISTS citext').run(db);
+    if (db.dialect.name === 'postgres') await exec('CREATE EXTENSION IF NOT EXISTS vector').run(db);
     await create.table(users).run(db);
   },
   '0002': async (db) => {
@@ -279,7 +269,7 @@ const migrate = createMigrator({
   // ...
   '0003': async (db) => {
     await alter.table('tasks')
-      .addColumn('created_by', t.uuidv7().nullable())
+      .addColumn('created_by', t.uuid().nullable())
       .addColumn('priority', t.integer().default(0), { backfill: 0 })
       .renameColumn('scheduled_to', 'run_at')
       .dropColumn('events')
@@ -328,7 +318,7 @@ ascending and last descending: it takes those two, and refuses the others.
 
 `alter.table()` applies its changes one after the other, in order. After
 `.rename()`, the changes that follow apply to the table under its new name.
-`.addColumn()` can't add a primary key, generated or unique column (add a
+`.addColumn()` can't add a primary key, autoincrement or unique column (add a
 unique index instead). Defaults are filled in on insert, never by the
 database, so the rows already in the table get `backfill`: it's required for a
 column that isn't nullable, and nullable ones are null unless given one.
@@ -383,7 +373,7 @@ await into(users).values(rows).insert(db, {
   conflict: {
     on: ['email'],
     do: {
-      set: { lastLoggedInAt: Temporal.Now.instant() }, // a given value
+      set: { lastLoggedInAt: nowUTC() }, // a given value
       inc: { logins: 1 },                  // an increment
       replace: ['name'],                   // the value being inserted
     },
@@ -406,7 +396,7 @@ import { exp, from } from '@reasonable-stack/orm';
 
 const due: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<', Temporal.Now.instant()) // multiple `where`s are ANDed
+  .where(tasks.scheduledTo, '<', nowUTC()) // multiple `where`s are ANDed
   .orderBy([tasks.scheduledTo, exp.desc(tasks.attempts)])
   .limit(10)
   .offset(20)
@@ -449,12 +439,12 @@ await from(users).orderBy([exp.descNullLast(users.lastLoggedInAt)]).all(db);
 | `'IS'` `'IS NOT'`                             | `null` (nullable columns), `true` or `false` (booleans) |
 
 ```ts
-const lastWeek = Temporal.Now.instant().subtract({ hours: 7 * 24 });
+const lastWeek = nowUTC().sub(days(7)); // both from @reasonable-stack/datetime
 
 await from(tasks).where(tasks.status, 'IN', ['scheduled', 'running']).all(db);
 await from(tasks).where(tasks.status, 'NOT IN', ['succeeded']).all(db);
 
-await from(tasks).where(tasks.scheduledTo, 'BETWEEN', [lastWeek, Temporal.Now.instant()]).all(db);
+await from(tasks).where(tasks.scheduledTo, 'BETWEEN', [lastWeek, nowUTC()]).all(db);
 await from(tasks).where(tasks.attempts, 'NOT BETWEEN', [1, 3]).all(db);
 
 await from(tasks).where(tasks.payload.kind, 'LIKE', 'Prune%').all(db);
@@ -464,7 +454,7 @@ await from(tasks).where(tasks.parentId, 'IS NOT', null).all(db);
 await from(tasks).where(tasks.parentId, 'IS DISTINCT FROM', id).all(db); // rows without a parent too
 ```
 
-`LIKE` is case-sensitive on postgres (except for `t.citext()` columns), and
+`LIKE` is case-sensitive on postgres (except for `caseInsensitive` strings), and
 case-insensitive for ASCII letters on sqlite. Use `ILIKE` to ignore case on
 both.
 
@@ -491,7 +481,7 @@ be used in fragments too.
 
 ```ts
 await from(tasks).select({ id: tasks.id, when: tasks.scheduledTo }).all(db);
-// → { id: string, when: Temporal.Instant }[]
+// → { id: string, when: DateTime }[]
 
 await from(tasks).select({ ...tasks, parent: tasks.parentId }).all(db);
 // → (Task & { parent: string | null })[]
@@ -526,9 +516,9 @@ can be columns or plain values of the first one's type:
 
 ```ts
 await from(users).select({ seen: exp.coalesce(users.lastLoggedInAt, users.createdAt) }).all(db);
-// → { seen: Temporal.Instant }[]
+// → { seen: DateTime }[]
 
-await from(users).where(exp.coalesce(users.lastLoggedInAt, Temporal.Instant.fromEpochMilliseconds(0)), '<', lastWeek).all(db);
+await from(users).where(exp.coalesce(users.lastLoggedInAt, DateTime.parse(0)), '<', lastWeek).all(db);
 ```
 
 It reads null only when every one of its operands may.
@@ -554,7 +544,7 @@ null (and so filters the row out) where the condition does.
 
 ### Embedded fields
 
-Fields of `embedded.one()` columns are referenced like columns:
+Fields of `t.embeds.one()` columns are referenced like columns:
 
 ```ts
 await from(tasks)
@@ -603,7 +593,7 @@ await from(tasks)
   .all(db);
 // → { doubled: number, retried: boolean, retries: number | null }[]
 
-await from(tasks).where(f`${tasks.scheduledTo}`.as(t.timestamp()), '<', Temporal.Now.instant()).all(db);
+await from(tasks).where(f`${tasks.scheduledTo}`.as(t.timestamp()), '<', nowUTC()).all(db);
 ```
 
 
@@ -661,7 +651,7 @@ await from(tasks)
   .having(exp.max(tasks.scheduledTo), '<', lastWeek)
   .select({ kind: tasks.payload.kind, latest: exp.max(tasks.scheduledTo) })
   .all(db);
-// → { kind: string, latest: Temporal.Instant }[]
+// → { kind: string, latest: DateTime }[]
 ```
 
 It also takes the keys of the projection, which read as whatever is selected
@@ -817,8 +807,8 @@ The transaction rolls back if the callback throws.
 import { ValidationError } from '@reasonable-stack/orm';
 
 const people = table('people', {
-  id: t.uuidv7().generated().primaryKey(),
-  name: t.string({ size: 5 }),
+  id: t.uuid().default(randomUUIDv7).primaryKey(),
+  name: t.string({ length: 5 }),
   age: t.integer(),
 });
 

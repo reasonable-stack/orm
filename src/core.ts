@@ -1,192 +1,25 @@
+import * as dt from '@reasonable-stack/datetime';
+import {
+  type Column,
+  type ColumnProps,
+  type Columns,
+  type ColumnsOfShape,
+  type InferForInsert,
+  type InferForSelect,
+  type InferForUpdate,
+  type NumericType,
+  type OmitOnUpdate,
+  type Primitive,
+  type Shape,
+  ColumnBuilder,
+  NUMERIC,
+  column,
+  columnsOfShape,
+  types,
+} from './columns.js';
 import * as std from './standard-schema.js';
 import { ValidationError } from './standard-schema.js';
-import { type Expand, raise, snakeCase } from './utils.js';
-
-// ─── columns ─────────────────────────────────────────────────────────────────
-
-type Primitive =
-  'BIGINT'
-  | 'BINARY'
-  | 'BOOLEAN'
-  | 'CITEXT'
-  | 'DATE'
-  | 'DECIMAL'
-  | 'FLOAT'
-  | 'INTEGER'
-  | 'JSON'
-  | 'SEQUENCE'
-  | 'STRING'
-  | 'TEXT'
-  | 'TIMESTAMP'
-  | 'UUID';
-
-const NUMERIC: readonly Primitive[] = ['BIGINT', 'DECIMAL', 'FLOAT', 'INTEGER', 'SEQUENCE'];
-type NumericType = 'BIGINT' | 'DECIMAL' | 'FLOAT' | 'INTEGER' | 'SEQUENCE';
-
-// the life-cycle events a column can be set on: inserts, and updates (an
-// upsert's `DO UPDATE` included)
-type Event = 'insert' | 'update';
-
-const EVENTS: readonly Event[] = ['insert', 'update'];
-
-type Hooks = Partial<Record<Event, () => unknown>>;
-
-type ColumnProps<S extends std.Schema = std.Schema> = {
-  type: Primitive;
-  schema: S;
-  default?: unknown;
-  generated?: true;
-  hooks?: Hooks;
-  length?: number;
-  precision?: number;
-  scale?: number;
-  nullable?: true;
-  primaryKey?: true;
-  unique?: true;
-  fields?: Columns; // embedded fields, stored as JSON
-  many?: true;      // a list of embedded objects, rather than one
-};
-
-type Column<K extends string = string, P extends ColumnProps = ColumnProps> = P & {
-  key: K;                          // field name in TS land
-  name: string;                    // column name in the database (snake_case)
-  input: std.input<P['schema']>;   // type only
-  output: std.output<P['schema']>; // type only
-};
-
-type Columns = Record<string, Column>;
-
-class ColumnBuilder<P extends ColumnProps> {
-  constructor(public readonly props: P) { }
-
-  default(value: std.output<P['schema']> | (() => std.output<P['schema']>)) {
-    return new ColumnBuilder({ ...this.props, default: value } as Expand<P & { default: typeof value }>);
-  }
-
-  generated() {
-    if (this.props.type !== 'UUID') throw new Error('Only UUID columns can be generated, use t.sequence() for integers');
-    return new ColumnBuilder({ ...this.props, generated: true } as Expand<P & { generated: true }>);
-  }
-
-  // nullable in the database, and optional on insert
-  nullable() {
-    if (this.props.primaryKey) throw new Error('Cannot make a primary key column nullable');
-    return new ColumnBuilder({ ...this.props, nullable: true } as unknown as Expand<Omit<P, 'schema'> & {
-      nullable: true;
-      schema: std.Schema<std.input<P['schema']> | null, std.output<P['schema']> | null>;
-    }>);
-  }
-
-  primaryKey() {
-    if (this.props.nullable) throw new Error('Cannot make a nullable column a primary key');
-    return new ColumnBuilder({ ...this.props, primaryKey: true } as Expand<P & { primaryKey: true }>);
-  }
-
-  unique() {
-    if (this.props.primaryKey) throw new Error('Primary key columns are already unique');
-    return new ColumnBuilder({ ...this.props, unique: true } as Expand<P & { unique: true }>);
-  }
-
-  unsigned(this: ColumnBuilder<P & { type: 'INTEGER' }>) {
-    return new ColumnBuilder({ ...this.props, schema: std.integer({ min: 0 }) } as P);
-  }
-
-  // sets the column to `fn()` on every `'insert'` or `'update'` of a row that
-  // gives it no value of its own: a value given on insert, or set,
-  // incremented or replaced on update, wins over the hook's
-  on<E extends Event>(event: E, fn: () => std.output<P['schema']>) {
-    if (!EVENTS.includes(event)) throw new Error(`Unknown event "${event}", columns take hooks on ${EVENTS.map(e => `"${e}"`).join(' and ')}`);
-    if (this.props.hooks?.[event]) throw new Error(`The column already has a hook on "${event}"`);
-    return new ColumnBuilder({ ...this.props, hooks: { ...this.props.hooks, [event]: fn } } as Expand<P & { hooks: Record<E, typeof fn> }>);
-  }
-}
-
-const column = <P extends ColumnProps>(props: P) => new ColumnBuilder(props);
-
-type Shape = Record<string, ColumnBuilder<ColumnProps>>;
-
-type ColumnsOfShape<S extends Shape> = {
-  [K in keyof S & string]: Column<K, S[K]['props']>;
-};
-
-const columnsOfShape = (shape: Shape) => Object.fromEntries(
-  Object.entries(shape).map(([key, { props }]) => [key, { ...props, key, name: snakeCase(key) } as Column]),
-);
-
-// embedded fields keep their keys as they are inside the JSON document. They
-// aren't columns of their own, so they're never inserted or updated alone
-const fieldsOfShape = (shape: Shape) => Object.fromEntries(
-  Object.entries(shape).map(([key, { props }]) => props.hooks
-    ? raise(`"${key}" is an embedded field, which takes no hooks`)
-    : [key, { ...props, key, name: key } as Column]),
-);
-
-// validation happens field by field (see `check`), so the schema of an
-// embedded column is only there for its types
-const typed = <I, O>() => std.optional(std.string()) as unknown as std.Schema<I, O>;
-
-const embedded = {
-  one: <S extends Shape>(shape: S) => column({
-    type: 'JSON',
-    schema: typed<InferForInsert<ColumnsOfShape<S>>, InferForSelect<ColumnsOfShape<S>>>(),
-    fields: fieldsOfShape(shape) as ColumnsOfShape<S>,
-  }),
-  many: <S extends Shape>(shape: S) => column({
-    type: 'JSON',
-    schema: typed<InferForInsert<ColumnsOfShape<S>>[], InferForSelect<ColumnsOfShape<S>>[]>(),
-    fields: fieldsOfShape(shape) as ColumnsOfShape<S>,
-    many: true,
-  }),
-};
-
-// a column of a primitive type, validated by any standard schema
-const defineType = <S extends std.Schema>({ primitive, schema }: { primitive: Exclude<Primitive, 'JSON'>, schema: S }) => column({ type: primitive, schema });
-
-// an instant, read as a `Temporal.Instant`, to the millisecond
-const timestamp = () => column({ type: 'TIMESTAMP', schema: std.instant() });
-
-const now = () => Temporal.Now.instant();
-const createdAt = () => timestamp().on('insert', now);
-const updatedAt = () => timestamp().on('insert', now).on('update', now);
-
-// when a row was inserted, and when it was last inserted or updated, under
-// keys of the caller's choosing
-const timestamps = <const C extends string = 'createdAt', const U extends string = 'updatedAt'>(
-  { createdAt: created = 'createdAt' as C, updatedAt: updated = 'updatedAt' as U }: { createdAt?: C, updatedAt?: U } = {},
-) => {
-  if ((created as string) === updated) throw new Error(`Timestamps take two keys, got "${created}" for both`);
-  return { [created]: createdAt(), [updated]: updatedAt() } as Expand<Record<C, ReturnType<typeof createdAt>> & Record<U, ReturnType<typeof updatedAt>>>;
-};
-
-const types = {
-  bigint: () => column({ type: 'BIGINT', schema: std.bigint() }),
-  binary: () => column({ type: 'BINARY', schema: std.instanceOf(Uint8Array) }),
-  boolean: () => column({ type: 'BOOLEAN', schema: std.boolean() }),
-  // case-insensitive text; postgres needs `CREATE EXTENSION citext` for it
-  citext: () => column({ type: 'CITEXT', schema: std.string() }),
-  // a calendar date, read as a `Temporal.PlainDate`
-  date: () => column({ type: 'DATE', schema: std.date() }),
-  // `precision` and `scale` only shape postgres' NUMERIC; values are still
-  // numbers, so they're as exact as a double
-  decimal: (options?: { precision: number, scale: number }) => column({ type: 'DECIMAL', schema: std.number(), ...options }),
-  enum: <const T extends readonly [string, ...string[]]>(values: T) => column({
-    type: 'STRING',
-    schema: std.enumOf(values),
-    length: Math.max(...values.map(value => value.length)),
-  }),
-  float: () => column({ type: 'FLOAT', schema: std.number() }),
-  integer: () => column({ type: 'INTEGER', schema: std.integer() }),
-  // any JSON document, validated by the given standard schema
-  json: <S extends std.Schema>(schema: S) => column({ type: 'JSON', schema }),
-  record: () => column({ type: 'JSON', schema: std.record() }),
-  // an integer the database generates, counting up
-  sequence: () => column({ type: 'SEQUENCE', schema: std.integer(), generated: true }),
-  string: ({ size = 255 }: { size?: number } = {}) => column({ type: 'STRING', schema: std.string({ max: size }), length: size }),
-  text: () => column({ type: 'TEXT', schema: std.string() }),
-  timestamp,
-  timestamps,
-  uuidv7: () => column({ type: 'UUID', schema: std.uuid() }),
-};
+import { type Expand, raise } from './utils.js';
 
 // ─── validation ──────────────────────────────────────────────────────────────
 
@@ -197,7 +30,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 
 // documents are cloned, so that no two rows share one; anything else, e.g. a
-// `Temporal.Instant`, is immutable
+// `DateTime`, is immutable
 const defaultOf = (col: Column) => {
   if (typeof col.default === 'function') return col.default();
   return isPlainObject(col.default) || Array.isArray(col.default) ? structuredClone(col.default) : col.default;
@@ -248,13 +81,6 @@ const validate = (cols: Columns, value: unknown, options: { partial?: boolean } 
 
   return checked!;
 };
-
-const isHooked = (col: Column, event: Event) => col.hooks?.[event] !== undefined;
-
-// what the columns' hooks on the event set them to
-const fire = (cols: Column[], event: Event) => Object.fromEntries(
-  cols.filter(col => isHooked(col, event)).map(col => [col.key, col.hooks![event]!()]),
-);
 
 // ─── tables ──────────────────────────────────────────────────────────────────
 
@@ -386,24 +212,6 @@ const columnsByKey = (table: Table) => Object.fromEntries(columnsOf(table).map(c
 
 const columnOf = (table: Table, key: string) => columnsByKey(table)[key] ?? raise(`Unknown column "${key}" in table "${table[NAME]}"`);
 
-type OmitOnInsert = { generated: true };
-type OptionalOnInsert = { default: unknown } | { nullable: true } | { hooks: { insert: unknown } };
-type OmitOnUpdate = { generated: true } | { primaryKey: true };
-
-type InferForSelect<C extends Columns> = Expand<{
-  [K in keyof C]: C[K]['output'];
-}>;
-
-type InferForInsert<C extends Columns> = Expand<{
-  [K in keyof C as C[K] extends OmitOnInsert | OptionalOnInsert ? never : K]: C[K]['input'];
-} & {
-  [K in keyof C as C[K] extends OmitOnInsert ? never : C[K] extends OptionalOnInsert ? K : never]?: C[K]['input'];
-}>;
-
-type InferForUpdate<C extends Columns> = Expand<{
-  [K in keyof C as C[K] extends OmitOnUpdate ? never : K]?: C[K]['input'];
-}>;
-
 // a table's row (`select`, the default), what `.values()` takes (`insert`),
 // and what `set` takes (`update`)
 type Infer<T extends Table, M extends 'select' | 'insert' | 'update' = 'select'> = {
@@ -443,21 +251,14 @@ const defineTable = <N extends string, S extends Shape>(name: N, shape: S & NoIn
   return tableOf(name, name, columns) as unknown as DefinedTable<N, N, ColumnsOfShape<S>>;
 };
 
-// the columns an insert takes values for: all but those generated
-const insertableOf = (cols: Column[]) => Object.fromEntries(cols.filter(col => !col.generated).map(col => [col.key, col]));
+// the columns an insert takes values for: all but those that autoincrement
+const insertableOf = (cols: Column[]) => cols.filter(col => !col.autoincrement);
 
-// validates a row to be inserted into the table, filling in its defaults.
-// Hooks are left to the insert itself: columns the row gives no value of
-// their own, and that a hook sets on insert, are left out
-const parse = <T extends Table>(table: T, input: unknown) => {
-  const cols = columnsOf(assertWhole(table, '"parse"'));
-  if (!isPlainObject(input)) return validate(insertableOf(cols), input) as Infer<T, 'insert'>;
+const byKey = (cols: Column[]) => Object.fromEntries(cols.map(col => [col.key, col]));
 
-  const left = cols.filter(col => isHooked(col, 'insert') && input[col.key] === undefined);
-  const row = Object.fromEntries(Object.entries(input).filter(([key]) => !left.some(col => col.key === key)));
-
-  return validate(insertableOf(cols.filter(col => !left.includes(col))), row) as Infer<T, 'insert'>;
-};
+// validates a row to be inserted into the table, filling in its defaults
+const parse = <T extends Table>(table: T, input: unknown) =>
+  validate(byKey(insertableOf(columnsOf(assertWhole(table, '"parse"')))), input) as Infer<T, 'insert'>;
 
 // ─── adapter contract ────────────────────────────────────────────────────────
 
@@ -473,9 +274,9 @@ type DialectName = 'postgres' | 'sqlite' | (string & {});
  * Everything that differs between database engines. SQL generation, param
  * collection, validation and encoding/decoding all live in the core.
  *
- * `generated` returns the DDL that makes the database generate the column's
- * value, or `undefined` when the database can't natively, in which case the
- * value is generated client-side on insert.
+ * `type` returns a column's type, and `autoincrement` the DDL that makes the
+ * database count an autoincrement column up. Both throw for columns the
+ * database can't have.
  *
  * `operators` overrides how an operator is written, when the database
  * doesn't take its standard spelling.
@@ -499,7 +300,7 @@ interface Dialect {
   name: DialectName;
   placeholder(index: number): string;
   type(column: Column): string;
-  generated(column: Column): string | undefined;
+  autoincrement(column: Column): string;
   json(sql: string, path: string[], type: Primitive): string;
   jsonOf(sql: string, type: Primitive): string;
   collect(entries: [key: string, sql: string][], filter: string | undefined): string;
@@ -533,22 +334,23 @@ const toJson = (col: Column, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
   if (col.fields && col.many) return (value as Row[]).map(item => toJson({ ...col, many: undefined }, item));
   if (col.fields) return Object.fromEntries(Object.values(col.fields).map(field => [field.key, toJson(field, (value as Row)[field.key])]));
-  if (col.type === 'TIMESTAMP') return (value as Temporal.Instant).toString({ fractionalSecondDigits: 3 });
-  if (col.type === 'DATE') return (value as Temporal.PlainDate).toString();
+  if (col.type === 'TIMESTAMP') return (value as dt.DateTime).toISOString();
+  if (col.type === 'DATE') return (value as dt.Date).toISOString();
   if (col.type === 'BIGINT') return String(value);
   if (col.type === 'BINARY') return Buffer.from(value as Uint8Array).toString('hex');
 
   return value;
 };
 
-// databases may read JSON numbers as bigints, booleans as numbers and
-// timestamps as epoch milliseconds
+// databases may read JSON numbers as bigints, booleans as numbers,
+// timestamps as epoch milliseconds and vectors as text
 const fromJson = (col: Column, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
   if (col.fields && col.many) return (value as Row[]).map(item => fromJson({ ...col, many: undefined }, item));
   if (col.fields) return Object.fromEntries(Object.values(col.fields).map(field => [field.key, fromJson(field, (value as Row)[field.key])]));
-  if (col.type === 'TIMESTAMP') return typeof value === 'string' ? Temporal.Instant.from(value) : Temporal.Instant.fromEpochMilliseconds(Number(value));
-  if (col.type === 'DATE') return Temporal.PlainDate.from(value as string);
+  if (col.type === 'TIMESTAMP') return dt.DateTime.parse(typeof value === 'string' ? value : Number(value));
+  if (col.type === 'DATE') return dt.Date.parse(value as string);
+  if (col.type === 'VECTOR') return typeof value === 'string' ? JSON.parse(value) : value;
   if (col.type === 'BIGINT') return BigInt(value as string);
   if (col.type === 'BINARY') return new Uint8Array(Buffer.from(value as string, 'hex'));
   if (NUMERIC.includes(col.type)) return Number(value);
@@ -585,8 +387,8 @@ class SqlBuilder {
   // instants and dates no column has encoded yet, e.g. those interpolated
   // into a fragment, are sent the way the database stores them: in UTC
   param(value: unknown) {
-    if (value instanceof Temporal.Instant) value = this.dialect.codecs.TIMESTAMP.encode(value);
-    if (value instanceof Temporal.PlainDate) value = this.dialect.codecs.DATE.encode(value);
+    if (value instanceof dt.DateTime) value = this.dialect.codecs.TIMESTAMP.encode(value);
+    if (value instanceof dt.Date) value = this.dialect.codecs.DATE.encode(value);
     this.params.push(value);
     return this.push(this.dialect.placeholder(this.params.length));
   }
@@ -812,7 +614,7 @@ type Fragment<A extends string = string> = Operand<A, unknown, never> & {
 type Predicate<A extends string = string> = Condition<A> | Fragment<A>;
 
 // LIKE only matches text the same way across databases
-const TEXTUAL: readonly Primitive[] = ['CITEXT', 'STRING', 'TEXT'];
+const TEXTUAL: readonly Primitive[] = ['STRING', 'TEXT'];
 const COLUMN_OPS: readonly Op[] = ['=', '!=', '<', '<=', '>', '>=', 'IS DISTINCT FROM', 'IS NOT DISTINCT FROM'];
 
 const assertTextual = (what: string, node: Node) => {
@@ -890,7 +692,7 @@ type Counted = <O extends Operand>(arg: O) => Operand<AliasesOf<O>, number, neve
 type Summed = <O extends Operand<string, number | null>>(arg: O) => Operand<AliasesOf<O>, number, never>;
 
 // values with an order to them (booleans have none on postgres)
-type Orderable = number | bigint | string | Temporal.Instant | Temporal.PlainDate;
+type Orderable = number | bigint | string | dt.DateTime | dt.Date;
 
 // type only: marks the aggregates that read null out of no rows. Every group
 // has a row, so they only do without a `groupBy` (see `Projected`)
@@ -1121,7 +923,7 @@ type Changes<C extends Columns> = {
 type Assignment = { col: Column; op: 'set' | 'inc' | 'replace'; value?: unknown };
 
 const parseChanges = (table: Table, { set = {}, inc = {}, replace = [] }: { set?: Row; inc?: Row; replace?: string[] }) => {
-  const updatable = Object.fromEntries(columnsOf(table).filter(col => !col.generated && !col.primaryKey).map(col => [col.key, col]));
+  const updatable = byKey(columnsOf(table).filter(col => !col.autoincrement && !col.primaryKey));
   const updatableColumn = (key: string) => updatable[key] ?? raise(`"${key}" isn't an updatable column of "${table[NAME]}"`);
 
   const sets = validate(updatable, set, { partial: true });
@@ -1140,16 +942,9 @@ const parseChanges = (table: Table, { set = {}, inc = {}, replace = [] }: { set?
   ] as Assignment[];
 };
 
-// the changes, plus a `set` from the hook on update of each column they
-// leave as it is. Changes made only of those are still nothing to update
-const withHooks = (table: Table, assignments: Assignment[], empty: string) => {
-  if (assignments.length === 0) throw new Error(empty);
-
-  const unchanged = columnsOf(table).filter(col => !assignments.some(assignment => assignment.col === col));
-  const hooked = validate(Object.fromEntries(unchanged.map(col => [col.key, col])), fire(unchanged, 'update'), { partial: true });
-
-  return [...assignments, ...Object.entries(hooked).map(([key, value]): Assignment => ({ col: columnOf(table, key), op: 'set', value }))];
-};
+const assertChanges = (assignments: Assignment[], empty: string) => assignments.length > 0
+  ? assignments
+  : raise(empty);
 
 // `qualifier` tells the row's current value apart from EXCLUDED's, on conflict
 const renderAssignments = (b: SqlBuilder, assignments: Assignment[], qualifier: string) => b
@@ -1170,15 +965,6 @@ type Conflict<C extends Columns> = {
 
 type InsertOptions<C extends Columns> = { conflict?: Conflict<C> };
 
-const GENERATORS: Partial<Record<Primitive, () => unknown>> = {
-  UUID: () => Bun.randomUUIDv7(),
-};
-
-const generate = (col: Column) => (GENERATORS[col.type] ?? raise(`Cannot generate a value for column "${col.name}"`))();
-
-// columns the database generates are left out of inserts
-const isGeneratedByClient = (dialect: Dialect, col: Column) => col.generated === true && dialect.generated(col) === undefined;
-
 class InsertBuilder<T extends Table> {
   constructor(private readonly table: T,
               private readonly rows: InferForInsert<ColumnsOf<T>>[] = []) { }
@@ -1194,19 +980,15 @@ class InsertBuilder<T extends Table> {
     if (this.rows.length === 0) return returning === false ? undefined : [];
 
     const { table } = this;
-    const cols = columnsOf(table).filter(col => !col.generated || isGeneratedByClient(db.dialect, col));
-    const insertable = insertableOf(cols);
-
-    // the row's own values win over its hooks'
-    const hooked = (row: Row) => ({ ...row, ...fire(cols.filter(col => row[col.key] === undefined), 'insert') });
-    const rows = this.rows.map(row => validate(insertable, isPlainObject(row) ? hooked(row) : row));
+    const cols = insertableOf(columnsOf(table));
+    const rows = this.rows.map(row => validate(byKey(cols), row));
 
     const b = new SqlBuilder(db.dialect)
       .push('INSERT INTO ', quote(table[NAME]), ' (', cols.map(col => quote(col.name)).join(', '), ') VALUES ');
 
     b.join(rows, ', ', row => b
       .push('(')
-      .join(cols, ', ', col => b.param(encode(db.dialect, col, col.generated ? generate(col) : row[col.key])))
+      .join(cols, ', ', col => b.param(encode(db.dialect, col, row[col.key])))
       .push(')'));
 
     if (conflict) this.renderConflict(b, conflict);
@@ -1221,8 +1003,7 @@ class InsertBuilder<T extends Table> {
     if (conflict.on.length > 0) b.push(' (', conflict.on.map(key => quote(columnOf(this.table, key).name)).join(', '), ')');
     if (conflict.do === 'nothing') return b.push(' DO NOTHING');
 
-    const changes = parseChanges(this.table, conflict.do);
-    const assignments = withHooks(this.table, changes, 'Nothing to update on conflict: `set`, `inc` and `replace` are empty');
+    const assignments = assertChanges(parseChanges(this.table, conflict.do), 'Nothing to update on conflict: `set`, `inc` and `replace` are empty');
 
     return renderAssignments(b.push(' DO UPDATE SET '), assignments, this.table[NAME]);
   }
@@ -1551,7 +1332,7 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
 
     const { table, where } = this.query;
     const parsed = parseChanges(assertWhole(table, '"update"'), changes as { set?: Row; inc?: Row });
-    const assignments = withHooks(table, parsed, 'Nothing to update: both `set` and `inc` are empty');
+    const assignments = assertChanges(parsed, 'Nothing to update: both `set` and `inc` are empty');
 
     const b = renderTable(new SqlBuilder(db.dialect).push('UPDATE '), table).push(' SET ');
 
@@ -1660,7 +1441,7 @@ const renderColumnDefinition = (dialect: Dialect, col: Column) => [
   quote(col.name),
   dialect.type(col),
   col.primaryKey && 'PRIMARY KEY',
-  col.generated && dialect.generated(col),
+  col.autoincrement && dialect.autoincrement(col),
   !col.nullable && 'NOT NULL',
   col.unique && 'UNIQUE',
 ].filter(Boolean).join(' ');
@@ -1687,8 +1468,6 @@ export {
   column,
   columnsOf,
   defineTable as table,
-  defineType,
-  embedded,
   encode,
   exp,
   f,

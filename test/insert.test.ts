@@ -12,8 +12,9 @@ suite('insert', (fresh) => {
   });
 
   test('inserts every row given to values, across calls', async () => {
-    const row = parse(tasks, task());
-    const inserted = await into(tasks).values(row).values([row, row]).insert(db);
+    // parsed rows are insertable; each has an id of its own, filled in by `parse`
+    const [a, b, c] = [task(), task(), task()].map(row => parse(tasks, row));
+    const inserted = await into(tasks).values(a!).values([b!, c!]).insert(db);
 
     expect(inserted).toHaveLength(3);
     expect(await from(tasks).count(db)).toBe(3);
@@ -125,7 +126,7 @@ export const typeChecks = async (db: Database) => {
   const aliased = await into(tasks.as('t0')).values(task()).insert(db);
   assert<Equals<typeof aliased, Task[]>>();
 
-  // @ts-expect-error generated columns can't be inserted
+  // columns with a default take a value of their own
   into(tasks).values({ ...task(), id: '019a7b1c-2d3e-7f40-8a5b-6c7d8e9f0a1b' });
 
   // @ts-expect-error required columns must be present

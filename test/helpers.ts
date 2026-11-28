@@ -37,8 +37,8 @@ type Adapter = {
   indexesOf: (db: Database, table: string) => Promise<Index[]>;
 };
 
-// postgres suites only run when a database is available, e.g.:
-// docker run --rm -e POSTGRES_PASSWORD=pg -p 55432:5432 postgres:17
+// postgres suites only run when a database is available, with pgvector, e.g.:
+// docker run --rm -e POSTGRES_PASSWORD=pg -p 55432:5432 pgvector/pgvector:pg17
 // ORM_PG_URL=postgres://postgres:pg@localhost:55432/postgres bun test
 const PG_URL = process.env['ORM_PG_URL'];
 
@@ -73,13 +73,14 @@ const adapters: Adapter[] = [
     name: 'bun-postgres',
     skip: PG_URL === undefined,
     // one connection pool per suite, emptied before every test. The tables
-    // are dropped rather than the schema, which would take citext with it:
+    // are dropped rather than the schema, which would take citext (and vector) with it:
     // statements Bun.SQL prepared would then refer to a type that's gone
     fresh: async (previous, logger) => {
       const db = previous ?? pg.connect(PG_URL!, { loggers: [logger] });
       const tables = await db.execute('SELECT "tablename" FROM "pg_tables" WHERE "schemaname" = current_schema()', []);
       if (tables.length > 0) await db.execute(`DROP TABLE ${tables.map(row => `"${row['tablename']}"`).join(', ')} CASCADE`, []);
       await db.execute('CREATE EXTENSION IF NOT EXISTS citext', []);
+      await db.execute('CREATE EXTENSION IF NOT EXISTS vector', []);
       return db;
     },
     tablesOf: async (db) => {

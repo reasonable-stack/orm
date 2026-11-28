@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import { describe, expect, test } from 'bun:test';
 import * as std from '../src/standard-schema';
 
@@ -19,24 +20,23 @@ describe('standard-schema', () => {
     ko(std.integer(), 2 ** 53);
   });
 
-  test('instant coerces ISO strings and epoch milliseconds, to the millisecond', () => {
-    ok(std.instant(), Temporal.Instant.from('2026-11-12T00:00:00Z'));
-    expect(std.parse(std.instant(), '2026-11-12T00:00:00-03:00')).toEqual({ value: Temporal.Instant.from('2026-11-12T00:00:00-03:00') });
-    expect(std.parse(std.instant(), 0)).toEqual({ value: Temporal.Instant.fromEpochMilliseconds(0) });
-    expect(std.parse(std.instant(), Temporal.Instant.fromEpochNanoseconds(1_999_999n))).toEqual({ value: Temporal.Instant.fromEpochMilliseconds(1) });
-    expect(std.parse(std.instant(), '1970-01-01T00:00:00.001999Z')).toEqual({ value: Temporal.Instant.fromEpochMilliseconds(1) });
-    ko(std.instant(), 'yesterday');
-    ko(std.instant(), '2026-11-12T00:00:00');
-    ko(std.instant(), 1.5);
-    ko(std.instant(), new Date());
+  test('datetime coerces ISO strings and epoch milliseconds, to the millisecond, in UTC', () => {
+    ok(std.datetime(), dt.DateTime.parse('2026-11-12T00:00:00Z'));
+    expect(std.parse(std.datetime(), '2026-11-12T00:00:00-03:00')).toEqual({ value: dt.DateTime.parse('2026-11-12T03:00:00Z') });
+    expect(std.parse(std.datetime(), 0)).toEqual({ value: dt.DateTime.parse(0) });
+    expect(std.parse(std.datetime(), '1970-01-01T00:00:00.001999Z')).toEqual({ value: dt.DateTime.parse(1) });
+    ko(std.datetime(), 'yesterday');
+    ko(std.datetime(), '2026-11-12T00:00:00');
+    ko(std.datetime(), 1.5);
+    ko(std.datetime(), new Date());
   });
 
   test('date coerces ISO strings, rejecting impossible dates', () => {
-    ok(std.date(), Temporal.PlainDate.from('2024-02-29'));
-    expect(std.parse(std.date(), '2024-02-29')).toEqual({ value: Temporal.PlainDate.from('2024-02-29') });
+    ok(std.date(), dt.Date.parse('2024-02-29'));
+    expect(std.parse(std.date(), '2024-02-29')).toEqual({ value: dt.Date.parse('2024-02-29') });
     ko(std.date(), '2026-02-29');
     ko(std.date(), '2026-1-1');
-    ko(std.date(), Temporal.Instant.fromEpochMilliseconds(0));
+    ko(std.date(), dt.DateTime.parse(0));
     ko(std.date(), new Date());
   });
 
@@ -51,6 +51,23 @@ describe('standard-schema', () => {
     ko(std.boolean(), 0);
     ok(std.instanceOf(Uint8Array), new Uint8Array());
     ko(std.instanceOf(Uint8Array), [1]);
+  });
+
+  test('vector takes exactly its dimensions of finite numbers', () => {
+    ok(std.vector(3), [1, -2.5, 0]);
+    ko(std.vector(3), [1, 2]);
+    ko(std.vector(3), [1, 2, 3, 4]);
+    ko(std.vector(2), [1, Number.NaN]);
+    ko(std.vector(2), ['1', 2]);
+    ko(std.vector(2), '[1,2]');
+  });
+
+  test('and takes the first schema\'s value, once the second one also passes', () => {
+    const trimmed = { '~standard': { version: 1, vendor: 'test', validate: (input: unknown) => ({ value: String(input).trim() }) } } as std.Schema<unknown, string>;
+
+    expect(std.parse(std.and(trimmed, std.string({ max: 3 })), '  abc  ')).toEqual({ value: 'abc' });
+    expect(std.parse(std.and(trimmed, std.string({ max: 2 })), '  abc  ').issues).toEqual([{ message: 'must be at most 2 characters long' }]);
+    expect(std.parse(std.and(std.number(), std.string()), 'x').issues).toEqual([{ message: 'must be a finite number' }]);
   });
 
   test('record takes plain objects only', () => {

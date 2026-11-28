@@ -23,6 +23,8 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
+import * as dt from '@reasonable-stack/datetime';
+
 interface StandardSchemaV1<Input = unknown, Output = Input> {
   readonly "~standard": StandardSchemaV1.Props<Input, Output>;
 }
@@ -178,39 +180,42 @@ export const boolean = () => define<boolean>((input) => typeof input === 'boolea
 
 /**
  * @public  Defines a standard schema for calendar dates, coercing
- *          `YYYY-MM-DD` strings into `Temporal.PlainDate`.
+ *          `YYYY-MM-DD` strings into `Date`s of `@reasonable-stack/datetime`.
  * @since   0.1.0
- * @version 1
+ * @version 2
  */
-export const date = () => define<Temporal.PlainDate | string, Temporal.PlainDate>((input) => {
-  if (input instanceof Temporal.PlainDate) return { value: input };
-  if (typeof input !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input)) return fail('must be a date, or a date in the YYYY-MM-DD format');
+export const date = () => define<dt.Date | string, dt.Date>((input) => {
+  if (input instanceof dt.Date) return { value: input };
+  if (typeof input !== 'string') return fail('must be a date, or a date in the YYYY-MM-DD format');
 
   try {
-    return { value: Temporal.PlainDate.from(input, { overflow: 'reject' }) };
+    return { value: dt.Date.parse(input) };
   } catch {
     return fail('must be a valid date in the YYYY-MM-DD format');
   }
 });
 
+// fractions of a second past the millisecond, e.g. postgres' microseconds
+const BEYOND_MILLISECONDS = /(\.\d{3})\d{1,}/;
+
 /**
  * @public  Defines a standard schema for instants, coercing ISO 8601
  *          strings (with an offset) and epoch timestamps (in milliseconds)
- *          into `Temporal.Instant`. Instants are truncated to the
- *          millisecond, the most databases are trusted to keep.
+ *          into `DateTime`s of `@reasonable-stack/datetime`, which are in
+ *          UTC. Strings are truncated to the millisecond, the most databases
+ *          are trusted to keep.
  * @since   0.1.0
- * @version 2
+ * @version 3
  */
-export const instant = () => define<Temporal.Instant | string | number, Temporal.Instant>((input) => {
-  if (input instanceof Temporal.Instant) return { value: Temporal.Instant.fromEpochMilliseconds(input.epochMilliseconds) };
+export const datetime = () => define<dt.DateTime | string | number, dt.DateTime>((input) => {
+  if (input instanceof dt.DateTime) return { value: input };
   if (typeof input === 'number' && !Number.isSafeInteger(input)) return fail('must be an epoch timestamp in whole milliseconds');
-  if (typeof input !== 'string' && typeof input !== 'number') return fail('must be an instant, an ISO 8601 string with an offset or an epoch timestamp in milliseconds');
+  if (typeof input !== 'string' && typeof input !== 'number') return fail('must be a date-time, an ISO 8601 string with an offset or an epoch timestamp in milliseconds');
 
   try {
-    const instant = typeof input === 'number' ? Temporal.Instant.fromEpochMilliseconds(input) : Temporal.Instant.from(input);
-    return { value: Temporal.Instant.fromEpochMilliseconds(instant.epochMilliseconds) };
+    return { value: dt.DateTime.parse(typeof input === 'string' ? input.replace(BEYOND_MILLISECONDS, '$1') : input) };
   } catch {
-    return fail('must be a valid instant, an ISO 8601 string with an offset or an epoch timestamp in milliseconds');
+    return fail('must be a valid date-time, an ISO 8601 string with an offset or an epoch timestamp in milliseconds');
   }
 });
 
@@ -335,6 +340,33 @@ export const strictObject = <T extends Record<string, StandardSchemaV1>>(shape: 
   return issues.length > 0
     ? { issues }
     : { value: value as ObjectOutput<T> };
+});
+
+/**
+ * @public  Defines a standard schema for vectors: arrays of exactly
+ *          `dimensions` finite numbers.
+ * @since   0.2.0
+ * @version 1
+ */
+export const vector = (dimensions: number) => define<number[]>((input) => {
+  if (!Array.isArray(input) || !input.every(Number.isFinite)) return fail('must be an array of finite numbers');
+  if (input.length !== dimensions) return fail(`must have exactly ${dimensions} dimensions, got ${input.length}`);
+
+  return { value: [...input] };
+});
+
+/**
+ * @public  Validates a value with `schema`, then checks that its output
+ *          also passes `also`. The types, and the value, are `schema`'s.
+ * @since   0.2.0
+ * @version 1
+ */
+export const and = <T extends StandardSchemaV1>(schema: T, also: StandardSchemaV1) => define<input<T>, output<T>>((input) => {
+  const parsed = parse(schema, input);
+  if (parsed.issues) return parsed;
+
+  const checked = parse(also, parsed.value);
+  return checked.issues ? checked : parsed;
 });
 
 /**

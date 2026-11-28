@@ -15,8 +15,6 @@ export {
   type Table,
   ValidationError,
   column,
-  defineType,
-  embedded,
   exp,
   f,
   from,

@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import { beforeEach, expect, test } from 'bun:test';
 import { exp, from, into, t } from '../src';
 import { alter, create, createMigrator, drop, exec, run } from '../src/experimental-migrations';
@@ -67,7 +68,7 @@ suite('oracle: updates and deletes', (fresh) => {
 
   const query = () => from(tasks)
     .where(tasks.status, '=', 'scheduled')
-    .where(tasks.scheduledTo, '<=', Temporal.Now.instant());
+    .where(tasks.scheduledTo, '<=', dt.nowUTC());
 
   const changes = { set: { status: 'running' }, inc: { attempts: 1 } } as const;
 
@@ -145,7 +146,7 @@ suite('oracle: selects', (fresh) => {
 
   const due = () => from(tasks)
     .where(tasks.status, '=', 'scheduled')
-    .where(tasks.scheduledTo, '<=', Temporal.Now.instant());
+    .where(tasks.scheduledTo, '<=', dt.nowUTC());
 
   test('d0: all returns every matching row', async () => {
     const d0: Task[] = await due().all(db);
@@ -171,7 +172,7 @@ suite('oracle: selects', (fresh) => {
     const e1: Task[] = await from(tasks)
       .where(exp.and([
         exp(tasks.status, '=', 'scheduled'),
-        exp(tasks.scheduledTo, '<=', Temporal.Now.instant()),
+        exp(tasks.scheduledTo, '<=', dt.nowUTC()),
       ]))
       .all(db);
 
@@ -225,7 +226,7 @@ suite('oracle: selects', (fresh) => {
 
   test('j0: orders by many columns, each ascending unless told', async () => {
     const j0: Task[] = await from(tasks)
-      .where(tasks.scheduledTo, '<=', Temporal.Now.instant())
+      .where(tasks.scheduledTo, '<=', dt.nowUTC())
       .orderBy([tasks.status, exp.desc(tasks.scheduledTo)])
       .all(db);
 
@@ -260,7 +261,7 @@ suite('oracle: group by and having', (fresh) => {
 
   const due = () => from(tasks)
     .where(tasks.status, '=', 'scheduled')
-    .where(tasks.scheduledTo, '<=', Temporal.Now.instant());
+    .where(tasks.scheduledTo, '<=', dt.nowUTC());
 
   test('h0: aggregates per group', async () => {
     const h0 = await due()
@@ -443,7 +444,7 @@ suite('oracle: experimental migrations', (fresh, { columnsOf, indexesOf, tablesO
     '0001': migrate0001,
     '0002': async (db) => {
       await alter.table('tasks')
-        .addColumn('created_by', t.uuidv7().nullable().default(null))
+        .addColumn('created_by', t.uuid().nullable().default(null))
         .addColumn('retries', t.integer().default(3), { backfill: 3 })
         .renameColumn('created_at', 'inserted_at')
         .dropColumn('updated_at')
@@ -484,7 +485,7 @@ suite('oracle: experimental migrations', (fresh, { columnsOf, indexesOf, tablesO
     await into(tasks).values(task).insert(db);
 
     await alter.table('tasks')
-      .addColumn('created_by', t.uuidv7().nullable().default(null))
+      .addColumn('created_by', t.uuid().nullable().default(null))
       .addColumn('retries', t.integer().default(3), { backfill: 3 })
       .renameColumn('created_at', 'inserted_at')
       .dropColumn('updated_at')

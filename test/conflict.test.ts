@@ -1,3 +1,4 @@
+import * as dt from '@reasonable-stack/datetime';
 import { beforeEach, expect, test } from 'bun:test';
 import { from, into } from '../src';
 import { type User, jane, users } from './fixtures';
@@ -51,7 +52,7 @@ suite('insert on conflict', (fresh) => {
   });
 
   test('replaces columns of the existing row with the inserted ones', async () => {
-    const lastLoggedInAt = Temporal.Instant.from('2026-11-14T00:00:00.000Z');
+    const lastLoggedInAt = dt.DateTime.parse('2026-11-14T00:00:00.000Z');
     const [updated] = await into(users)
       .values({ ...jane, name: 'Jane Doe 3', lastLoggedInAt })
       .insert(db, {
