@@ -8,11 +8,11 @@ import { z } from 'zod/v4';
 //
 
 const tc = {
-  email: t.custom({
+  email: () => t.custom({
     primitive: 'STRING', // must be one of the supported primitives
     schema: z.email(), // any standard schema
     options: { caseInsensitive: true, length: 255 }, // each primitive can have its own features
-  }), // returns a function that returns a column builder
+  }), // a function, so it's called like the built-in types: `tc.email()`
 };
 
 type User = Infer<typeof users>;

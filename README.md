@@ -141,7 +141,7 @@ Keys are camelCase in TypeScript and snake_case in the database
 | `t.bigint()`                          | `bigint`                  | `BIGINT`             | `INTEGER`             |
 | `t.binary()`                          | `Uint8Array`              | `BYTEA`              | `BLOB`                |
 | `t.boolean()`                         | `boolean`                 | `BOOLEAN`            | `INTEGER`             |
-| `t.custom({ ... })()`                 | the schema's output       | its primitive's      | its primitive's       |
+| `t.custom({ ... })`                   | the schema's output       | its primitive's      | its primitive's       |
 | `t.date()`                            | `Date`                    | `DATE`               | `TEXT`                |
 | `t.decimal({ precision, scale }?)`    | `number`                  | `NUMERIC(p, s)`      | `NUMERIC`             |
 | `t.enum([...values])`                 | union of values           | `VARCHAR(n)`         | `TEXT`                |
@@ -192,14 +192,14 @@ autoincrement.
 
 `t.custom()` defines a type of your own. You give it a primitive the database
 stores it as, a [Standard Schema](https://standardschema.dev) that validates
-its values, and the primitive's options. It returns a function you call like
-the built-in types, each call a new column:
+its values, and the primitive's options. It returns a column builder. Wrap
+it in a function to call it like the built-in types:
 
 ```ts
 import { z } from 'zod';
 
 const tc = {
-  email: t.custom({
+  email: () => t.custom({
     primitive: 'STRING',
     schema: z.email(),
     options: { caseInsensitive: true, length: 255 },
@@ -221,8 +221,8 @@ const contacts = table('contacts', {
 | `BIGINT` `BINARY` `BOOLEAN` `DATE` `FLOAT` `INTEGER` `JSON` `TEXT` `TIMESTAMP` `UUID` | none                                                      |
 
 A value has to pass the schema, and then also fit the column: a `STRING`'s
-length, a `VECTOR`'s dimensions. Options are checked when the type is
-defined, so a typo throws right away.
+length, a `VECTOR`'s dimensions. Options are checked when `t.custom()` is
+called, so a typo throws as soon as a table uses the type.
 
 
 ## Migrations

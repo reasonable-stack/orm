@@ -8,7 +8,7 @@ import { type Database, type Equals, type OptionalKeys, type RequiredKeys, asser
 // ─── schema ──────────────────────────────────────────────────────────────────
 
 const tc = {
-  email: t.custom({
+  email: () => t.custom({
     primitive: 'STRING',
     schema: z.email(),
     options: { caseInsensitive: true, length: 20 },
@@ -31,7 +31,7 @@ const embeddings = table('embeddings', {
   id: t.integer().autoincrement().primaryKey(),
   label: t.string(),
   vec: t.vector({ dimensions: 3 }),
-  alt: t.custom({ primitive: 'VECTOR', schema: z.array(z.number()), options: { dimensions: 2 } })().nullable(),
+  alt: t.custom({ primitive: 'VECTOR', schema: z.array(z.number()), options: { dimensions: 2 } }).nullable(),
 });
 
 const ddlOf = (sqls: string[], name: string) => sqls.find(sql => sql.startsWith(`CREATE TABLE "${name}"`))!;
@@ -76,9 +76,13 @@ suite('columns', (fresh, adapter) => {
       expect(await from(people).where(people.email, '=', 'jane@example.COM').count(db)).toBe(1);
     });
 
-    test('hands out a fresh column builder on every call', () => {
-      expect(tc.email().props).not.toHaveProperty('unique');
-      expect(tc.email()).not.toBe(tc.email());
+    test('is a column builder its modifiers leave as it is', () => {
+      const email = t.custom({ primitive: 'STRING', schema: z.email() });
+
+      expect(email.unique()).not.toBe(email);
+      expect(email.nullable().props).toHaveProperty('nullable', true);
+      expect(email.props).not.toHaveProperty('unique');
+      expect(email.props).not.toHaveProperty('nullable');
     });
   });
 

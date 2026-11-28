@@ -7,7 +7,7 @@ import { create, createMigrator } from '../src/experimental-migrations';
 // ─── custom types ────────────────────────────────────────────────────────────
 
 export const tc = {
-  email: t.custom({ primitive: 'STRING', schema: z.email() }),
+  email: () => t.custom({ primitive: 'STRING', schema: z.email() }),
 };
 
 // ─── schema ──────────────────────────────────────────────────────────────────

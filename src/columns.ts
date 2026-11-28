@@ -153,11 +153,10 @@ type CustomType<T extends Primitive, S extends std.Schema> = { primitive: T, sch
 );
 
 // a type of your own: a primitive the database stores it as, validated by any
-// standard schema. It's called like the built-in types, e.g. `tc.email()`
-const custom = <const T extends Primitive, S extends std.Schema>({ primitive: type, schema, options }: CustomType<T, S>) => {
-  optionsOf(type, options ?? {});
-  return () => primitive(type, schema, options);
-};
+// standard schema. It's a column builder; wrap it in a function to call it like
+// the built-in types, e.g. `email: () => t.custom({ ... })`
+const custom = <const T extends Primitive, S extends std.Schema>({ primitive: type, schema, options }: CustomType<T, S>) =>
+  primitive(type, schema, options);
 
 // ─── shapes ──────────────────────────────────────────────────────────────────
 
