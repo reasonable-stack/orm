@@ -1,18 +1,15 @@
 import { randomUUIDv7 } from 'bun';
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { Decimal } from '@reasonable-stack/types';
 import { z } from 'zod/v4';
-import { type Infer, ValidationError, exp, from, into, t, table } from '../src';
+import { type Infer, ValidationError, exp, from, into, parse, t, table } from '../src';
 import { create } from '../src/experimental-migrations';
 import { type Database, type Equals, type OptionalKeys, type RequiredKeys, assert, suite } from './helpers';
 
 // ─── schema ──────────────────────────────────────────────────────────────────
 
 const tc = {
-  email: () => t.custom({
-    primitive: 'STRING',
-    schema: z.email(),
-    options: { caseInsensitive: true, length: 20 },
-  }),
+  email: () => t.custom({ primitive: 'STRING', schema: z.email(), caseInsensitive: true, length: 20 }),
 };
 
 const people = table('people', {
@@ -23,15 +20,15 @@ const people = table('people', {
 });
 
 const counters = table('counters', {
-  id: t.bigint().autoincrement().primaryKey(),
+  id: t.bigint({ autoIncrement: true }).primaryKey(),
   label: t.string({ length: 8 }),
 });
 
 const embeddings = table('embeddings', {
-  id: t.integer().autoincrement().primaryKey(),
+  id: t.integer({ autoIncrement: true }).primaryKey(),
   label: t.string(),
   vec: t.vector({ dimensions: 3 }),
-  alt: t.custom({ primitive: 'VECTOR', schema: z.array(z.number()), options: { dimensions: 2 } }).nullable(),
+  alt: t.custom({ primitive: 'VECTOR', schema: z.array(z.number()).length(2), dimensions: 2 }).nullable(),
 });
 
 const ddlOf = (sqls: string[], name: string) => sqls.find(sql => sql.startsWith(`CREATE TABLE "${name}"`))!;
@@ -63,11 +60,11 @@ suite('columns', (fresh, adapter) => {
       await expect(into(people).values({ email: 'nope' }).insert(db)).rejects.toThrow(ValidationError);
     });
 
-    test('keeps values within the length of a STRING, whatever its schema takes', async () => {
+    test('replaces the primitive\'s schema, so its options only shape the column', async () => {
       const long = `${'a'.repeat(20)}@example.com`;
-      expect(z.email().safeParse(long).success).toBe(true);
+      const [row] = await into(people).values({ email: long }).insert(db);
 
-      await expect(into(people).values({ email: long }).insert(db)).rejects.toThrow('must be at most 20 characters long');
+      expect(row!.email).toBe(long);
     });
 
     test('compares case-insensitively when the STRING is', async () => {
@@ -123,7 +120,7 @@ suite('columns', (fresh, adapter) => {
     });
   });
 
-  describe('autoincrement()', () => {
+  describe('{ autoIncrement: true }', () => {
     test('counts bigints up, read as bigints', async () => {
       await create.table(counters).run(db);
 
@@ -140,7 +137,7 @@ suite('columns', (fresh, adapter) => {
     });
 
     test(isPostgres ? 'works on any column on postgres' : 'only works on primary keys on sqlite', async () => {
-      const tickets = table('tickets', { id: t.uuid().primaryKey(), number: t.integer().autoincrement() });
+      const tickets = table('tickets', { id: t.uuid().primaryKey(), number: t.integer({ autoIncrement: true }) });
 
       if (!isPostgres) {
         expect(() => create.table(tickets).run(db)).toThrow('SQLite can only autoincrement primary keys, column "number" isn\'t one');
@@ -157,7 +154,7 @@ suite('columns', (fresh, adapter) => {
   describe('t.vector()', () => {
     test('rejects values without exactly its dimensions', async () => {
       await expect(into(embeddings).values({ label: 'a', vec: [1, 2] }).insert(db)).rejects.toThrow('must have exactly 3 dimensions, got 2');
-      await expect(into(embeddings).values({ label: 'a', vec: [1, 2, 3], alt: [1, 2, 3] }).insert(db)).rejects.toThrow('must have exactly 2 dimensions, got 3');
+      await expect(into(embeddings).values({ label: 'a', vec: [1, 2, 3], alt: [1, 2, 3] }).insert(db)).rejects.toThrow(ValidationError);
     });
 
     if (!isPostgres) {
@@ -206,21 +203,36 @@ suite('columns', (fresh, adapter) => {
 
 describe('column options', () => {
   test('are checked when the type is defined', () => {
-    expect(() => t.custom({ primitive: 'INTEGER', schema: z.int(), options: { length: 3 } as never })).toThrow('INTEGER columns take no options, got "length"');
-    expect(() => t.custom({ primitive: 'STRING', schema: z.string(), options: { size: 3 } as never })).toThrow('STRING columns take "length", "caseInsensitive", got "size"');
+    expect(() => t.custom({ primitive: 'INTEGER', schema: z.int(), length: 3 } as never)).toThrow('INTEGER columns take "unsigned", "autoIncrement", got "length"');
+    expect(() => t.custom({ primitive: 'TEXT', schema: z.string(), length: 3 } as never)).toThrow('TEXT columns take no options, got "length"');
+    expect(() => t.custom({ primitive: 'STRING', schema: z.string(), size: 3 } as never)).toThrow('STRING columns take "length", "caseInsensitive", got "size"');
     expect(() => t.custom({ primitive: 'VECTOR', schema: z.array(z.number()) } as never)).toThrow('The "dimensions" of a VECTOR column must be an integer of at least 1, got undefined');
     expect(() => t.string({ length: 0 })).toThrow('The "length" of a STRING column must be an integer of at least 1, got 0');
     expect(() => t.vector({ dimensions: 1.5 })).toThrow('The "dimensions" of a VECTOR column must be an integer of at least 1, got 1.5');
     expect(() => t.decimal({ precision: 2, scale: 3 })).toThrow('The "scale" of a DECIMAL column can\'t be greater than its "precision", got 3 and 2');
+    expect(() => t.decimal({ precision: 10 } as never)).toThrow('The "scale" of a DECIMAL column must be an integer of at least 0, got undefined');
   });
 
-  test('only integers autoincrement, and only integers are unsigned', () => {
-    expect(() => (t.string() as never as ReturnType<typeof t.integer>).autoincrement()).toThrow('Only integer and bigint columns can autoincrement, got a STRING column');
-    expect(() => (t.bigint() as never as ReturnType<typeof t.integer>).unsigned()).toThrow('Only integer columns can be unsigned, got a BIGINT column');
+  test('flags are true, or left out', () => {
+    expect(() => t.integer({ unsigned: false } as never)).toThrow('The "unsigned" of a INTEGER column must be true, got false');
+    expect(() => t.string({ caseInsensitive: 1 } as never)).toThrow('The "caseInsensitive" of a STRING column must be true, got 1');
+  });
+
+  test('only integers and bigints are unsigned or autoincrement', () => {
+    expect(() => t.string({ autoIncrement: true } as never)).toThrow('STRING columns take "length", "caseInsensitive", got "autoIncrement"');
+    expect(() => t.custom({ primitive: 'FLOAT', schema: z.number(), unsigned: true } as never)).toThrow('FLOAT columns take no options, got "unsigned"');
+  });
+
+  test('unsigned integers and bigints reject negatives', () => {
+    const counts = table('counts', { n: t.integer({ unsigned: true }), big: t.bigint({ unsigned: true }) });
+
+    expect(parse(counts, { n: 0, big: 0n })).toEqual({ n: 0, big: 0n });
+    expect(() => parse(counts, { n: -1, big: 0n })).toThrow('must be greater than or equal to 0');
+    expect(() => parse(counts, { n: 0, big: -1n })).toThrow('must be greater than or equal to 0');
   });
 
   test('embedded fields can\'t autoincrement', () => {
-    expect(() => t.embeds.one({ n: t.integer().autoincrement() })).toThrow('"n" is an embedded field, which can\'t autoincrement');
+    expect(() => t.embeds.one({ n: t.integer({ autoIncrement: true }) })).toThrow('"n" is an embedded field, which can\'t autoincrement');
   });
 });
 
@@ -246,21 +258,40 @@ assert<Equals<Embedding, { id: number; label: string; vec: number[]; alt: number
 
 export const typeChecks = () => {
   // @ts-expect-error only integers and bigints autoincrement
-  t.string().autoincrement();
+  t.string({ autoIncrement: true });
 
-  // @ts-expect-error only integers are unsigned
-  t.bigint().unsigned();
+  // @ts-expect-error only integers and bigints are unsigned
+  t.float({ unsigned: true });
 
   // @ts-expect-error vectors take their dimensions
   t.custom({ primitive: 'VECTOR', schema: z.array(z.number()) });
 
-  // @ts-expect-error primitives without options take none
-  t.custom({ primitive: 'INTEGER', schema: z.int(), options: { length: 3 } });
+  // @ts-expect-error decimals take their precision and scale
+  t.custom({ primitive: 'DECIMAL', schema: z.instanceof(Decimal) });
+
+  // @ts-expect-error primitives take only their own options
+  t.custom({ primitive: 'INTEGER', schema: z.int(), length: 3 });
 
   // @ts-expect-error strings take a length, not a size
   t.string({ size: 3 });
 
+  // @ts-expect-error only `t.custom` takes a schema, even next to options it does take
+  t.string({ schema: z.string(), length: 36 });
+
+  // @ts-expect-error integers take only their own options
+  t.integer({ unsigned: true, length: 3 });
+
+  // @ts-expect-error a custom schema reads values as the primitive stores them
+  t.custom({ primitive: 'DECIMAL', schema: z.number(), precision: 10, scale: 2 });
+
+  // @ts-expect-error timestamps are DateTimes, not strings
+  t.custom({ primitive: 'TIMESTAMP', schema: z.iso.datetime() });
+
   // options a primitive can do without are optional
-  t.custom({ primitive: 'DECIMAL', schema: z.number() });
   t.custom({ primitive: 'STRING', schema: z.string() });
+  t.custom({ primitive: 'DECIMAL', schema: z.instanceof(Decimal), precision: 10, scale: 2 });
+
+  // a custom schema types the column
+  const id = table('ids', { id: t.custom({ primitive: 'UUID', schema: z.uuidv7() }) });
+  assert<Equals<Infer<typeof id>, { id: string }>>();
 };

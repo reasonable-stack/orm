@@ -78,6 +78,6 @@
     "typescript": ">=6.0.0"
   },
   "dependencies": {
-    "@reasonable-stack/datetime": "^0.3.0"
+    "@reasonable-stack/types": "^0.3.0"
   }
 }

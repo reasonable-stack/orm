@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { describe, expect, test } from 'bun:test';
 import * as std from '../src/standard-schema';
 

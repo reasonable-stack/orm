@@ -23,7 +23,7 @@
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 
 interface StandardSchemaV1<Input = unknown, Output = Input> {
   readonly "~standard": StandardSchemaV1.Props<Input, Output>;
@@ -161,13 +161,16 @@ export const array = <T extends StandardSchemaV1>(schema: T) => define<input<T>[
 });
 
 /**
- * @public  Defines a standard schema for bigints.
+ * @public  Defines a standard schema for bigints, optionally with a minimum.
  * @since   0.1.0
- * @version 1
+ * @version 2
  */
-export const bigint = () => define<bigint>((input) => typeof input === 'bigint'
-  ? { value: input }
-  : fail('must be a bigint'));
+export const bigint = ({ min }: { min?: bigint } = {}) => define<bigint>((input) => {
+  if (typeof input !== 'bigint') return fail('must be a bigint');
+  if (min !== undefined && input < min) return fail(`must be greater than or equal to ${min}`);
+
+  return { value: input };
+});
 
 /**
  * @public  Defines a standard schema for boolean values.
@@ -180,7 +183,7 @@ export const boolean = () => define<boolean>((input) => typeof input === 'boolea
 
 /**
  * @public  Defines a standard schema for calendar dates, coercing
- *          `YYYY-MM-DD` strings into `Date`s of `@reasonable-stack/datetime`.
+ *          `YYYY-MM-DD` strings into `Date`s of `@reasonable-stack/types`.
  * @since   0.1.0
  * @version 2
  */
@@ -201,7 +204,7 @@ const BEYOND_MILLISECONDS = /(\.\d{3})\d{1,}/;
 /**
  * @public  Defines a standard schema for instants, coercing ISO 8601
  *          strings (with an offset) and epoch timestamps (in milliseconds)
- *          into `DateTime`s of `@reasonable-stack/datetime`, which are in
+ *          into `DateTime`s of `@reasonable-stack/types`, which are in
  *          UTC. Strings are truncated to the millisecond, the most databases
  *          are trusted to keep.
  * @since   0.1.0
@@ -218,6 +221,38 @@ export const datetime = () => define<dt.DateTime | string | number, dt.DateTime>
     return fail('must be a valid date-time, an ISO 8601 string with an offset or an epoch timestamp in milliseconds');
   }
 });
+
+/**
+ * @public  Defines a standard schema for decimals that fit a
+ *          `NUMERIC(precision, scale)`, coercing strings, numbers and bigints
+ *          into `Decimal`s of `@reasonable-stack/types`. Values are rounded
+ *          half up to `scale` decimal places, as postgres does, so they read
+ *          back the way the database stores them (`12.3` at scale 2 is
+ *          `12.30`).
+ * @since   0.4.0
+ * @version 1
+ */
+export const decimal = ({ precision, scale }: { precision: number, scale: number }) => {
+  const limit = dt.Decimal.from(10n ** BigInt(precision - scale));
+
+  return define<dt.Decimal | string | number | bigint, dt.Decimal>((input) => {
+    if (!(input instanceof dt.Decimal) && typeof input !== 'string' && typeof input !== 'number' && typeof input !== 'bigint') {
+      return fail('must be a decimal, or a number, bigint or string of one');
+    }
+
+    let value: dt.Decimal;
+
+    try {
+      value = dt.Decimal.from(input).round(scale);
+    } catch {
+      return fail('must be a valid decimal');
+    }
+
+    return value.abs().lt(limit)
+      ? { value }
+      : fail(`must have at most ${precision - scale} digits before the decimal point`);
+  });
+};
 
 /**
  * @public  Defines a standard schema for one of the given string values.

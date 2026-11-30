@@ -1,5 +1,5 @@
 import { SQL, type TransactionSQL } from 'bun';
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import type { Codec, Column, Dialect, IDatabase, ILogger, Primitive, Row } from './core.js';
 
 const TYPES: Record<Primitive, (col: Column) => string> = {
@@ -7,7 +7,7 @@ const TYPES: Record<Primitive, (col: Column) => string> = {
   BINARY:    () => 'BYTEA',
   BOOLEAN:   () => 'BOOLEAN',
   DATE:      () => 'DATE',
-  DECIMAL:   ({ precision, scale }) => precision !== undefined && scale !== undefined ? `NUMERIC(${precision}, ${scale})` : 'NUMERIC',
+  DECIMAL:   ({ precision, scale }) => `NUMERIC(${precision}, ${scale})`,
   FLOAT:     () => 'DOUBLE PRECISION',
   INTEGER:   () => 'BIGINT',
   JSON:      () => 'JSONB',
@@ -24,7 +24,12 @@ const identity = <T>() => ({
 });
 
 // Bun.SQL reads bigints (BIGINT columns, COUNT and SUM) and NUMERICs as
-// strings
+// strings, which keeps decimals exact
+const decimal: Codec = {
+  encode: (value: dt.Decimal | number | string) => dt.Decimal.from(value).toString(),
+  decode: (value: string | number) => dt.Decimal.from(value),
+};
+
 const numeric: Codec = {
   encode: (value: number) => value,
   decode: (value: string | number) => Number(value),
@@ -41,22 +46,22 @@ const CASTS: Partial<Record<Primitive, string>> = {
 
 const jsonPath = (path: string[]) => `'{${path.map(key => `"${key.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\'', '\'\'')}"`).join(',')}}'`;
 
-const json = (sql: string, path: string[], type: Primitive) => {
-  if (type === 'JSON') return `${sql} #> ${jsonPath(path)}`;
+const json = (sql: string, path: string[], primitive: Primitive) => {
+  if (primitive === 'JSON') return `${sql} #> ${jsonPath(path)}`;
 
   const text = `${sql} #>> ${jsonPath(path)}`;
-  return CASTS[type] ? `(${text})::${CASTS[type]}` : text;
+  return CASTS[primitive] ? `(${text})::${CASTS[primitive]}` : text;
 };
 
 const literal = (str: string) => `'${str.replaceAll('\'', '\'\'')}'`;
 
-// how columns read inside a JSON document: bigints and binaries as strings,
-// which JSON can't hold otherwise, and timestamps as epoch milliseconds,
-// rather than postgres' own (microsecond) ISO 8601 strings
-const jsonOf = (sql: string, type: Primitive) => {
-  if (type === 'BIGINT') return `(${sql})::TEXT`;
-  if (type === 'TIMESTAMP') return `floor(extract(epoch FROM ${sql}) * 1000)::BIGINT`;
-  if (type === 'BINARY') return `encode(${sql}, 'hex')`;
+// how columns read inside a JSON document: bigints, decimals and binaries as
+// strings, which JSON can't hold (exactly) otherwise, and timestamps as epoch
+// milliseconds, rather than postgres' own (microsecond) ISO 8601 strings
+const jsonOf = (sql: string, primitive: Primitive) => {
+  if (primitive === 'BIGINT' || primitive === 'DECIMAL') return `(${sql})::TEXT`;
+  if (primitive === 'TIMESTAMP') return `floor(extract(epoch FROM ${sql}) * 1000)::BIGINT`;
+  if (primitive === 'BINARY') return `encode(${sql}, 'hex')`;
   return sql;
 };
 
@@ -64,8 +69,8 @@ const jsonOf = (sql: string, type: Primitive) => {
 const dialect: Dialect = {
   name: 'postgres',
   placeholder: (index) => `$${index}`,
-  type: (col) => TYPES[col.type](col),
-  autoincrement: () => 'GENERATED ALWAYS AS IDENTITY',
+  type: (col) => TYPES[col.primitive](col),
+  autoIncrement: () => 'GENERATED ALWAYS AS IDENTITY',
   json,
   operators: {},
   // `i` picks the case-insensitive operator, and flags that only change how
@@ -85,7 +90,7 @@ const dialect: Dialect = {
     BINARY:    { encode: (value: Uint8Array) => value, decode: (value: Uint8Array) => new Uint8Array(value) },
     BOOLEAN:   identity<boolean>(),
     DATE:      { encode: (value: dt.Date) => value.toISOString(), decode: (value: Date | string) => dt.Date.parse(value instanceof Date ? value.toISOString().slice(0, 10) : value) },
-    DECIMAL:   numeric,
+    DECIMAL:   decimal,
     FLOAT:     numeric,
     INTEGER:   numeric,
     JSON:      identity<unknown>(),

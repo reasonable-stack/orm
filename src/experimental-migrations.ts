@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import {
   type Column,
   type ColumnBuilder,
@@ -213,7 +213,7 @@ class AlterTable implements Runnable {
     const col = { ...type.props, key: name, name } as unknown as Column;
 
     if (col.primaryKey) raise(`"${name}" can't be added as a primary key`);
-    if (col.autoincrement) raise(`"${name}" can't be added as an autoincrement column`);
+    if (col.autoIncrement) raise(`"${name}" can't be added as an autoincrement column`);
     if (col.unique) raise(`"${name}" can't be added as a unique column, add a unique index instead`);
     if (!col.nullable && options === undefined) raise(`"${name}" isn't nullable, so it needs a backfill for the rows already in "${this.name}"`);
 

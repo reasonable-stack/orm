@@ -1,6 +1,6 @@
-import { randomUUIDv7 } from 'bun';
-import * as dt from '@reasonable-stack/datetime';
 import { type Infer, exp, from, into, table, t } from './src';
+import { nowUTC } from '@reasonable-stack/types';
+import { randomUUIDv7 } from 'bun';
 import { z } from 'zod/v4';
 
 //
@@ -10,8 +10,9 @@ import { z } from 'zod/v4';
 const tc = {
   email: () => t.custom({
     primitive: 'STRING', // must be one of the supported primitives
-    schema: z.email(), // any standard schema
-    options: { caseInsensitive: true, length: 255 }, // each primitive can have its own features
+    schema: z.email(), // any standard schema reading values as the primitive stores them; replaces the primitive's own
+    caseInsensitive: true, // and the primitive's options, e.g. a STRING's
+    length: 255,
   }), // a function, so it's called like the built-in types: `tc.email()`
 };
 
@@ -22,10 +23,10 @@ const users = table('users', {
   name: t.string({ length: 36 }), // varying character(36)
   email: tc.email().unique(), // citext on postgres
   banned: t.boolean().default(false),
-  logins: t.integer().unsigned().default(0),
+  logins: t.integer({ unsigned: true }).default(0),
   role: t.enum(['admin', 'user', 'guest']).default('guest'),
-  createdAt: t.timestamp().default(dt.nowUTC),
-  updatedAt: t.timestamp().default(dt.nowUTC),
+  createdAt: t.timestamp().default(nowUTC),
+  updatedAt: t.timestamp().default(nowUTC),
 });
 
 export type Task = Infer<typeof tasks>;
@@ -34,7 +35,7 @@ export const tasks = table('tasks', {
   id: t.uuid().default(randomUUIDv7).primaryKey(),
   parentId: t.uuid().nullable(),
   status: t.enum(['scheduled', 'running', 'succeeded', 'failed', 'canceled']).default('scheduled'),
-  attempts: t.integer().unsigned().default(0),
+  attempts: t.integer({ unsigned: true }).default(0),
   payload: t.embeds.one({
     kind: t.string(),
     params: t.record().default({}),
@@ -42,9 +43,9 @@ export const tasks = table('tasks', {
   events: t.embeds.many({
     kind: t.string(),
     data: t.record().default({}),
-    timestamp: t.timestamp().default(dt.nowUTC),
+    timestamp: t.timestamp().default(nowUTC),
   }).default([]),
-  scheduledTo: t.timestamp().default(dt.nowUTC),
+  scheduledTo: t.timestamp().default(nowUTC),
 });
 
 //
@@ -120,7 +121,7 @@ const a7: User[] = await into(users)
 
 const b0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .update(db, {
     set: { status: 'running' },
     inc: { attempts: 1 },
@@ -128,7 +129,7 @@ const b0: Task[] = await from(tasks)
 
 const b1: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .update(db, {
     set: { status: 'running' },
     inc: { attempts: 1 },
@@ -137,7 +138,7 @@ const b1: Task[] = await from(tasks)
 
 const b2: Pick<Task, 'id' | 'status'>[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .update(db, {
     set: { status: 'running' },
     inc: { attempts: 1 },
@@ -146,7 +147,7 @@ const b2: Pick<Task, 'id' | 'status'>[] = await from(tasks)
 
 const b3: undefined = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .update(db, {
     set: { status: 'running' },
     inc: { attempts: 1 },
@@ -159,22 +160,22 @@ const b3: undefined = await from(tasks)
 
 const c0: undefined = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .delete(db);
 
 const c1: undefined = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .delete(db, { returning: false });
 
 const c2: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .delete(db, { returning: true });
 
 const c3: Pick<Task, 'id' | 'status'>[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .delete(db, { returning: [tasks.id, tasks.status] });
 
 //
@@ -183,12 +184,12 @@ const c3: Pick<Task, 'id' | 'status'>[] = await from(tasks)
 
 const d0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .all(db);
 
 const d1: Task | null = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .one(db); // implies limit=1, null when nothing matches
 
 //
@@ -197,13 +198,13 @@ const d1: Task | null = await from(tasks)
 
 const e0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .all(db);
 
 const e1: Task[] = await from(tasks)
   .where(exp.and([
     exp(tasks.status, '=', 'scheduled'),
-    exp(tasks.scheduledTo, '<=', dt.nowUTC()),
+    exp(tasks.scheduledTo, '<=', nowUTC()),
   ])) // different syntax, same thing as e0
   .all(db);
 
@@ -217,30 +218,30 @@ const e2: Task[] = await from(tasks)
 
 const f0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .all(db); // defaults projection to all columns of the `from` table
 
 const f1: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .select(tasks) // same thing as f0
   .all(db);
 
 const f2: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .select({ ...tasks }) // same thing as f1
   .all(db);
 
 const f3: Pick<Task, 'id' | 'status'>[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .select({ id: tasks.id, status: tasks.status }) // custom projection
   .all(db);
 
 const f4: Task['id'][] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .select(tasks.id) // unwrapped column value
   .all(db);
 
@@ -250,12 +251,12 @@ const f4: Task['id'][] = await from(tasks)
 
 const g0: number = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .count(db);
 
 const g1: boolean = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .exists(db);
 
 //
@@ -271,7 +272,7 @@ const h0: {
   maxAttempts: number,
 }[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .groupBy(tasks.status)
   .select({
     status: tasks.status,
@@ -289,7 +290,7 @@ const h1: {
   count: number,
 }[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .groupBy([tasks.payload.kind, tasks.status])
   .select({
     kind: tasks.payload.kind,
@@ -308,7 +309,7 @@ const i0: {
   count: number,
 }[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .groupBy([tasks.payload.kind, tasks.status])
   .having('count', '>', 1)
   .having('count', '<', 10)
@@ -325,7 +326,7 @@ const i1: {
   count: number,
 }[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .groupBy([tasks.payload.kind, tasks.status])
   .having(exp.and([
     exp('count', '>=', 1), // `count` refers to the projection column
@@ -344,7 +345,7 @@ const i1: {
 
 const j0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .orderBy([tasks.status, exp.desc(tasks.scheduledTo)])
   .all(db);
 
@@ -354,7 +355,7 @@ const j0: Task[] = await from(tasks)
 
 const k0: Task[] = await from(tasks)
   .where(tasks.status, '=', 'scheduled')
-  .where(tasks.scheduledTo, '<=', dt.nowUTC())
+  .where(tasks.scheduledTo, '<=', nowUTC())
   .orderBy([tasks.status, exp.desc(tasks.scheduledTo)])
   .limit(10)
   .offset(10)

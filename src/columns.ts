@@ -1,5 +1,5 @@
-// lets declarations name the date types `t` reads (see `date` and `timestamp`)
-import type * as dt from '@reasonable-stack/datetime';
+// lets declarations name the types `t` reads (see `date`, `decimal` and `timestamp`)
+import type * as dt from '@reasonable-stack/types';
 import * as std from './standard-schema.js';
 import { type Expand, raise, snakeCase } from './utils.js';
 
@@ -23,23 +23,51 @@ type Primitive =
 const NUMERIC: readonly Primitive[] = ['BIGINT', 'DECIMAL', 'FLOAT', 'INTEGER'];
 type NumericType = 'BIGINT' | 'DECIMAL' | 'FLOAT' | 'INTEGER';
 
+// the values each primitive stores, which a custom schema must read values as
+type ValueOf<P extends Primitive> = {
+  BIGINT: bigint;
+  BINARY: Uint8Array;
+  BOOLEAN: boolean;
+  DATE: dt.Date;
+  DECIMAL: dt.Decimal;
+  FLOAT: number;
+  INTEGER: number;
+  JSON: unknown;
+  STRING: string;
+  TEXT: string;
+  TIMESTAMP: dt.DateTime;
+  UUID: string;
+  VECTOR: number[];
+}[P];
+
 // the options a primitive takes: case-insensitive strings are CITEXT on
 // postgres (which needs `CREATE EXTENSION citext`), and vectors need pgvector
 type Options = {
+  BIGINT: { unsigned?: true, autoIncrement?: true };
   DECIMAL: { precision: number, scale: number };
-  STRING: { length?: number, caseInsensitive?: boolean };
+  INTEGER: { unsigned?: true, autoIncrement?: true };
+  STRING: { length?: number, caseInsensitive?: true };
   VECTOR: { dimensions: number };
 };
 
-type OptionsOf<T extends Primitive> = T extends keyof Options ? Options[T] : Record<string, never>;
+type OptionsOf<P extends Primitive> = P extends keyof Options ? Options[P] : {};
+
+// options inferred as a generic skip TypeScript's excess property check, so
+// keys a primitive doesn't take are ruled out explicitly
+type Exactly<O, Allowed> = O & { [K in Exclude<keyof O, keyof Allowed>]: never };
+
+// the options set to `true`, kept in a column's type (e.g. `autoIncrement`,
+// which leaves the column out of inserts)
+type Flags<O> = { [K in keyof O as O[K] extends true ? K : never]: true };
 
 // ─── columns ─────────────────────────────────────────────────────────────────
 
 type ColumnProps<S extends std.Schema = std.Schema> = {
-  type: Primitive;
+  primitive: Primitive;
   schema: S;
   default?: unknown;
-  autoincrement?: true;
+  autoIncrement?: true;
+  unsigned?: true;
   length?: number;
   caseInsensitive?: true;
   precision?: number;
@@ -68,12 +96,6 @@ class ColumnBuilder<P extends ColumnProps> {
     return new ColumnBuilder({ ...this.props, default: value } as Expand<P & { default: typeof value }>);
   }
 
-  // the database counts it up on every insert, so inserts take no value of it
-  autoincrement(this: ColumnBuilder<P & { type: 'INTEGER' | 'BIGINT' }>) {
-    if (this.props.type !== 'INTEGER' && this.props.type !== 'BIGINT') throw new Error(`Only integer and bigint columns can autoincrement, got a ${this.props.type} column`);
-    return new ColumnBuilder({ ...this.props, autoincrement: true } as Expand<P & { autoincrement: true }>);
-  }
-
   // nullable in the database, and optional on insert
   nullable() {
     if (this.props.primaryKey) throw new Error('Cannot make a primary key column nullable');
@@ -92,71 +114,90 @@ class ColumnBuilder<P extends ColumnProps> {
     if (this.props.primaryKey) throw new Error('Primary key columns are already unique');
     return new ColumnBuilder({ ...this.props, unique: true } as Expand<P & { unique: true }>);
   }
-
-  unsigned(this: ColumnBuilder<P & { type: 'INTEGER' }>) {
-    if (this.props.type !== 'INTEGER') throw new Error(`Only integer columns can be unsigned, got a ${this.props.type} column`);
-    return new ColumnBuilder({ ...this.props, schema: std.and(this.props.schema, std.integer({ min: 0 })) } as P);
-  }
 }
 
 const column = <P extends ColumnProps>(props: P) => new ColumnBuilder(props);
 
-const assertInteger = (type: Primitive, option: string, value: unknown, min: number) => Number.isInteger(value) && (value as number) >= min
+const assertInteger = (primitive: Primitive, option: string, value: unknown, min: number) => Number.isInteger(value) && (value as number) >= min
   ? value as number
-  : raise(`The "${option}" of a ${type} column must be an integer of at least ${min}, got ${value}`);
+  : raise(`The "${option}" of a ${primitive} column must be an integer of at least ${min}, got ${value}`);
 
-const assertKeys = (type: Primitive, options: object, allowed: string[]) => {
+const assertKeys = (primitive: Primitive, options: object, allowed: string[]) => {
   const unknown = Object.keys(options).find(key => !allowed.includes(key));
   if (unknown) throw new Error(allowed.length > 0
-    ? `${type} columns take ${allowed.map(key => `"${key}"`).join(', ')}, got "${unknown}"`
-    : `${type} columns take no options, got "${unknown}"`);
+    ? `${primitive} columns take ${allowed.map(key => `"${key}"`).join(', ')}, got "${unknown}"`
+    : `${primitive} columns take no options, got "${unknown}"`);
 };
 
-// the props a primitive's options are kept as, and a schema its values must
-// also pass: strings fit the column's length, and vectors its dimensions
-const optionsOf = (type: Primitive, options: Record<string, unknown>): { props: Partial<ColumnProps>, fits?: std.Schema } => {
-  switch (type) {
-    case 'STRING': {
-      assertKeys(type, options, ['length', 'caseInsensitive']);
-      const length = assertInteger(type, 'length', options['length'] ?? 255, 1);
-      return { props: { length, ...(options['caseInsensitive'] === true && { caseInsensitive: true }) }, fits: std.string({ max: length }) };
-    }
+// `true`, or left out
+const flag = (primitive: Primitive, options: Record<string, unknown>, key: string) => {
+  if (options[key] === undefined) return {};
+  if (options[key] !== true) throw new Error(`The "${key}" of a ${primitive} column must be true, got ${options[key]}`);
+  return { [key]: true as const };
+};
+
+// the props a primitive's options are kept as
+const propsOf = (primitive: Primitive, options: Record<string, unknown>): Partial<ColumnProps> => {
+  switch (primitive) {
+    case 'BIGINT':
+    case 'INTEGER':
+      assertKeys(primitive, options, ['unsigned', 'autoIncrement']);
+      return { ...flag(primitive, options, 'unsigned'), ...flag(primitive, options, 'autoIncrement') };
     case 'DECIMAL': {
-      assertKeys(type, options, ['precision', 'scale']);
-      if (options['precision'] === undefined && options['scale'] === undefined) return { props: {} };
-      const precision = assertInteger(type, 'precision', options['precision'], 1);
-      const scale = assertInteger(type, 'scale', options['scale'], 0);
+      assertKeys(primitive, options, ['precision', 'scale']);
+      const precision = assertInteger(primitive, 'precision', options['precision'], 1);
+      const scale = assertInteger(primitive, 'scale', options['scale'], 0);
       if (scale > precision) throw new Error(`The "scale" of a DECIMAL column can't be greater than its "precision", got ${scale} and ${precision}`);
-      return { props: { precision, scale } };
+      return { precision, scale };
     }
-    case 'VECTOR': {
-      assertKeys(type, options, ['dimensions']);
-      const dimensions = assertInteger(type, 'dimensions', options['dimensions'], 1);
-      return { props: { dimensions }, fits: std.vector(dimensions) };
-    }
+    case 'STRING':
+      assertKeys(primitive, options, ['length', 'caseInsensitive']);
+      return { length: assertInteger(primitive, 'length', options['length'] ?? 255, 1), ...flag(primitive, options, 'caseInsensitive') };
+    case 'VECTOR':
+      assertKeys(primitive, options, ['dimensions']);
+      return { dimensions: assertInteger(primitive, 'dimensions', options['dimensions'], 1) };
     default:
-      assertKeys(type, options, []);
-      return { props: {} };
+      assertKeys(primitive, options, []);
+      return {};
   }
 };
 
-// a column of a primitive type, whose values are validated by `schema`
-const primitive = <T extends Primitive, S extends std.Schema>(type: T, schema: S, options: object = {}) => {
-  const { props, fits } = optionsOf(type, options as Record<string, unknown>);
-  // the options only shape the column at runtime, so they're left out of its type
-  return column({ ...props, type, schema: fits ? std.and(schema, fits) : schema } as { type: T, schema: S });
+// the schema a primitive's values are validated by, unless a custom one is given
+const schemaOf = (primitive: Primitive, props: Partial<ColumnProps>): std.Schema => {
+  switch (primitive) {
+    case 'BIGINT': return std.bigint(props.unsigned ? { min: 0n } : {});
+    case 'BINARY': return std.instanceOf(Uint8Array);
+    case 'BOOLEAN': return std.boolean();
+    case 'DATE': return std.date();
+    case 'DECIMAL': return std.decimal({ precision: props.precision!, scale: props.scale! });
+    case 'FLOAT': return std.number();
+    case 'INTEGER': return std.integer(props.unsigned ? { min: 0 } : {});
+    case 'JSON': return std.record();
+    case 'STRING': return std.string({ max: props.length });
+    case 'TEXT': return std.string();
+    case 'TIMESTAMP': return std.datetime();
+    case 'UUID': return std.uuid();
+    case 'VECTOR': return std.vector(props.dimensions!);
+  }
 };
 
-// options are required where the primitive can't do without them
-type CustomType<T extends Primitive, S extends std.Schema> = { primitive: T, schema: S } & (
-  T extends 'VECTOR' ? { options: OptionsOf<T> } : { options?: OptionsOf<T> }
-);
+type Built<P extends Primitive, S extends std.Schema, O = {}> = ColumnBuilder<Expand<{ primitive: P, schema: S } & Flags<O>>>;
 
-// a type of your own: a primitive the database stores it as, validated by any
-// standard schema. It's a column builder; wrap it in a function to call it like
-// the built-in types, e.g. `email: () => t.custom({ ... })`
-const custom = <const T extends Primitive, S extends std.Schema>({ primitive: type, schema, options }: CustomType<T, S>) =>
-  primitive(type, schema, options);
+// a column of a primitive type, whose values are validated by `schema` when
+// given, or by the primitive's own schema otherwise
+const primitive = <P extends Primitive, S extends std.Schema, O = {}>(type: P, options: object = {}, schema?: std.Schema) => {
+  const props = propsOf(type, options as Record<string, unknown>);
+  return column({ ...props, primitive: type, schema: schema ?? schemaOf(type, props) }) as unknown as Built<P, S, O>;
+};
+
+// a type of your own: a primitive the database stores it as, its options, and
+// any standard schema reading values as the primitive stores them, which
+// replaces the primitive's own schema (the options then only shape the
+// column). It's a column builder; wrap it in a function to call it like the
+// built-in types, e.g. `email: () => t.custom({ ... })`
+const custom = <const P extends Primitive, S extends std.Schema<any, ValueOf<P>>, const O extends OptionsOf<P>>(
+  { primitive: type, schema, ...options }: { primitive: P, schema: S } & O,
+) => primitive<P, S, O>(type, options, schema);
 
 // ─── shapes ──────────────────────────────────────────────────────────────────
 
@@ -173,14 +214,14 @@ const columnsOfShape = (shape: Shape) => Object.fromEntries(
 // embedded fields keep their keys as they are inside the JSON document. They
 // aren't columns of their own, so they're never inserted or updated alone
 const fieldsOfShape = (shape: Shape) => Object.fromEntries(
-  Object.entries(shape).map(([key, { props }]) => props.autoincrement
+  Object.entries(shape).map(([key, { props }]) => props.autoIncrement
     ? raise(`"${key}" is an embedded field, which can't autoincrement`)
     : [key, { ...props, key, name: key } as Column]),
 );
 
-type OmitOnInsert = { autoincrement: true };
+type OmitOnInsert = { autoIncrement: true };
 type OptionalOnInsert = { default: unknown } | { nullable: true };
-type OmitOnUpdate = { autoincrement: true } | { primaryKey: true };
+type OmitOnUpdate = { autoIncrement: true } | { primaryKey: true };
 
 type InferForSelect<C extends Columns> = Expand<{
   [K in keyof C]: C[K]['output'];
@@ -202,12 +243,12 @@ const typed = <I, O>() => std.optional(std.string()) as unknown as std.Schema<I,
 
 const embeds = {
   one: <S extends Shape>(shape: S) => column({
-    type: 'JSON',
+    primitive: 'JSON',
     schema: typed<InferForInsert<ColumnsOfShape<S>>, InferForSelect<ColumnsOfShape<S>>>(),
     fields: fieldsOfShape(shape) as ColumnsOfShape<S>,
   }),
   many: <S extends Shape>(shape: S) => column({
-    type: 'JSON',
+    primitive: 'JSON',
     schema: typed<InferForInsert<ColumnsOfShape<S>>[], InferForSelect<ColumnsOfShape<S>>[]>(),
     fields: fieldsOfShape(shape) as ColumnsOfShape<S>,
     many: true,
@@ -216,33 +257,37 @@ const embeds = {
 
 // ─── types ───────────────────────────────────────────────────────────────────
 
+type BigIntSchema = ReturnType<typeof std.bigint>;
+type IntegerSchema = ReturnType<typeof std.integer>;
+
 const types = {
-  bigint: () => primitive('BIGINT', std.bigint()),
-  binary: () => primitive('BINARY', std.instanceOf(Uint8Array)),
-  boolean: () => primitive('BOOLEAN', std.boolean()),
+  bigint: <const O extends Options['BIGINT'] = {}>(options?: Exactly<O, Options['BIGINT']>) => primitive<'BIGINT', BigIntSchema, O>('BIGINT', options),
+  binary: () => primitive<'BINARY', ReturnType<typeof std.instanceOf<InstanceType<typeof Uint8Array>>>>('BINARY'),
+  boolean: () => primitive<'BOOLEAN', ReturnType<typeof std.boolean>>('BOOLEAN'),
   custom,
-  // a calendar date, read as a `Date` of `@reasonable-stack/datetime`
-  date: () => primitive('DATE', std.date()),
-  // `precision` and `scale` only shape postgres' NUMERIC; values are still
-  // numbers, so they're as exact as a double
-  decimal: (options?: Options['DECIMAL']) => primitive('DECIMAL', std.number(), options),
+  // a calendar date, read as a `Date` of `@reasonable-stack/types`
+  date: () => primitive<'DATE', ReturnType<typeof std.date>>('DATE'),
+  // a `NUMERIC(precision, scale)`, read as a `Decimal` of `@reasonable-stack/types`
+  decimal: (options: Options['DECIMAL']) => primitive<'DECIMAL', ReturnType<typeof std.decimal>>('DECIMAL', options),
   embeds,
-  enum: <const T extends readonly [string, ...string[]]>(values: T) => primitive('STRING', std.enumOf(values), {
-    length: Math.max(...values.map(value => value.length)),
-  }),
-  float: () => primitive('FLOAT', std.number()),
-  integer: () => primitive('INTEGER', std.integer()),
+  enum: <const T extends readonly [string, ...string[]]>(values: T) => primitive<'STRING', ReturnType<typeof std.enumOf<T>>>(
+    'STRING',
+    { length: Math.max(...values.map(value => value.length)) },
+    std.enumOf(values),
+  ),
+  float: () => primitive<'FLOAT', ReturnType<typeof std.number>>('FLOAT'),
+  integer: <const O extends Options['INTEGER'] = {}>(options?: Exactly<O, Options['INTEGER']>) => primitive<'INTEGER', IntegerSchema, O>('INTEGER', options),
   // any JSON document, validated by the given standard schema
-  json: <S extends std.Schema>(schema: S) => primitive('JSON', schema),
-  record: () => primitive('JSON', std.record()),
-  string: (options?: Options['STRING']) => primitive('STRING', std.string(), options),
-  text: () => primitive('TEXT', std.string()),
-  // an instant, read as a `DateTime` of `@reasonable-stack/datetime` (in UTC),
+  json: <S extends std.Schema>(schema: S) => primitive<'JSON', S>('JSON', {}, schema),
+  record: () => primitive<'JSON', ReturnType<typeof std.record>>('JSON'),
+  string: <const O extends Options['STRING'] = {}>(options?: Exactly<O, Options['STRING']>) => primitive<'STRING', ReturnType<typeof std.string>, O>('STRING', options),
+  text: () => primitive<'TEXT', ReturnType<typeof std.string>>('TEXT'),
+  // an instant, read as a `DateTime` of `@reasonable-stack/types` (in UTC),
   // to the millisecond
-  timestamp: () => primitive('TIMESTAMP', std.datetime()),
-  uuid: () => primitive('UUID', std.uuid()),
+  timestamp: () => primitive<'TIMESTAMP', ReturnType<typeof std.datetime>>('TIMESTAMP'),
+  uuid: () => primitive<'UUID', ReturnType<typeof std.uuid>>('UUID'),
   // `dimensions` numbers; postgres needs pgvector for it, sqlite has none
-  vector: (options: Options['VECTOR']) => primitive('VECTOR', std.vector(options.dimensions), options),
+  vector: (options: Options['VECTOR']) => primitive<'VECTOR', ReturnType<typeof std.vector>>('VECTOR', options),
 };
 
 export {

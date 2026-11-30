@@ -6,7 +6,7 @@ It's a type-safe query builder for [Bun](https://bun.sh), with adapters for
 SQLite and PostgreSQL.
 
 ```ts
-import { nowUTC } from '@reasonable-stack/datetime';
+import { nowUTC } from '@reasonable-stack/types';
 import { from, into, table, t } from '@reasonable-stack/orm';
 import * as sqlite from '@reasonable-stack/orm/bun-sqlite';
 import { create } from '@reasonable-stack/orm/experimental-migrations';
@@ -72,7 +72,7 @@ bun add @reasonable-stack/orm
 
 Requires Bun 1.4.4 or later, and TypeScript 6.0 or later for the types.
 Timestamps are read as `DateTime`s, and dates as `Date`s, of
-[`@reasonable-stack/datetime`](https://www.npmjs.com/package/@reasonable-stack/datetime),
+[`@reasonable-stack/types`](https://www.npmjs.com/package/@reasonable-stack/types),
 which is installed along with it.
 
 
@@ -98,7 +98,7 @@ methods.
 ## Tables
 
 ```ts
-import { nowUTC } from '@reasonable-stack/datetime';
+import { nowUTC } from '@reasonable-stack/types';
 import { table, t, type Infer } from '@reasonable-stack/orm';
 import { randomUUIDv7 } from 'bun';
 
@@ -106,8 +106,8 @@ const tasks = table('tasks', {
   id: t.uuid().default(randomUUIDv7).primaryKey(),
   parentId: t.uuid().nullable(),
   status: t.enum(['scheduled', 'running', 'succeeded', 'failed']),
-  attempts: t.integer().unsigned().default(0),
-  maxAttempts: t.integer().unsigned().default(3),
+  attempts: t.integer({ unsigned: true }).default(0),
+  maxAttempts: t.integer({ unsigned: true }).default(3),
   payload: t.embeds.one({
     kind: t.string(),
     params: t.record().default({}),
@@ -123,7 +123,7 @@ const users = table('users', {
   id: t.uuid().default(randomUUIDv7).primaryKey(),
   name: t.string({ length: 36 }),
   email: t.string({ caseInsensitive: true }).unique(),
-  logins: t.integer().unsigned().default(0),
+  logins: t.integer({ unsigned: true }).default(0),
   createdAt: t.timestamp().default(nowUTC),
   lastLoggedInAt: t.timestamp().nullable(),
 });
@@ -136,43 +136,50 @@ type TaskUpdate = Infer<typeof tasks, 'update'>; // what `set` takes
 Keys are camelCase in TypeScript and snake_case in the database
 (`scheduledTo` → `scheduled_to`).
 
-| builder                               | TS type                   | postgres             | sqlite                |
-| :------------------------------------ | :------------------------ | :------------------- | :-------------------- |
-| `t.bigint()`                          | `bigint`                  | `BIGINT`             | `INTEGER`             |
-| `t.binary()`                          | `Uint8Array`              | `BYTEA`              | `BLOB`                |
-| `t.boolean()`                         | `boolean`                 | `BOOLEAN`            | `INTEGER`             |
-| `t.custom({ ... })`                   | the schema's output       | its primitive's      | its primitive's       |
-| `t.date()`                            | `Date`                    | `DATE`               | `TEXT`                |
-| `t.decimal({ precision, scale }?)`    | `number`                  | `NUMERIC(p, s)`      | `NUMERIC`             |
-| `t.enum([...values])`                 | union of values           | `VARCHAR(n)`         | `TEXT`                |
-| `t.float()`                           | `number`                  | `DOUBLE PRECISION`   | `REAL`                |
-| `t.integer()`                         | `number`                  | `BIGINT`             | `INTEGER`             |
-| `t.json(schema)`                      | schema's output           | `JSONB`              | `TEXT`                |
-| `t.record()`                          | `Record<string, unknown>` | `JSONB`              | `TEXT`                |
-| `t.string({ length? })`               | `string`                  | `VARCHAR(length)`    | `TEXT`                |
-| `t.string({ caseInsensitive: true })` | `string`                  | `CITEXT`             | `TEXT COLLATE NOCASE` |
-| `t.text()`                            | `string`                  | `TEXT`               | `TEXT`                |
-| `t.timestamp()`                       | `DateTime`                | `TIMESTAMPTZ`        | `INTEGER`             |
-| `t.uuid()`                            | `string`                  | `UUID`               | `TEXT`                |
-| `t.vector({ dimensions })`            | `number[]`                | `VECTOR(dimensions)` | throws                |
-| `t.embeds.one({ ... })`               | an object                 | `JSONB`              | `TEXT`                |
-| `t.embeds.many({ ... })`              | an array of objects       | `JSONB`              | `TEXT`                |
+| builder                                    | TS type                   | postgres             | sqlite                |
+| :----------------------------------------- | :------------------------ | :------------------- | :-------------------- |
+| `t.bigint({ unsigned?, autoIncrement? })`  | `bigint`                  | `BIGINT`             | `INTEGER`             |
+| `t.binary()`                               | `Uint8Array`              | `BYTEA`              | `BLOB`                |
+| `t.boolean()`                              | `boolean`                 | `BOOLEAN`            | `INTEGER`             |
+| `t.custom({ ... })`                        | the schema's output       | its primitive's      | its primitive's       |
+| `t.date()`                                 | `Date`                    | `DATE`               | `TEXT`                |
+| `t.decimal({ precision, scale })`          | `Decimal`                 | `NUMERIC(p, s)`      | `NUMERIC`             |
+| `t.enum([...values])`                      | union of values           | `VARCHAR(n)`         | `TEXT`                |
+| `t.float()`                                | `number`                  | `DOUBLE PRECISION`   | `REAL`                |
+| `t.integer({ unsigned?, autoIncrement? })` | `number`                  | `BIGINT`             | `INTEGER`             |
+| `t.json(schema)`                           | schema's output           | `JSONB`              | `TEXT`                |
+| `t.record()`                               | `Record<string, unknown>` | `JSONB`              | `TEXT`                |
+| `t.string({ length? })`                    | `string`                  | `VARCHAR(length)`    | `TEXT`                |
+| `t.string({ caseInsensitive: true })`      | `string`                  | `CITEXT`             | `TEXT COLLATE NOCASE` |
+| `t.text()`                                 | `string`                  | `TEXT`               | `TEXT`                |
+| `t.timestamp()`                            | `DateTime`                | `TIMESTAMPTZ`        | `INTEGER`             |
+| `t.uuid()`                                 | `string`                  | `UUID`               | `TEXT`                |
+| `t.vector({ dimensions })`                 | `number[]`                | `VECTOR(dimensions)` | throws                |
+| `t.embeds.one({ ... })`                    | an object                 | `JSONB`              | `TEXT`                |
+| `t.embeds.many({ ... })`                   | an array of objects       | `JSONB`              | `TEXT`                |
 
-| modifier           | effect                                                   |
-| :----------------- | :------------------------------------------------------- |
-| `.primaryKey()`    | primary key                                              |
-| `.nullable()`      | accepts `null`, optional on insert                       |
-| `.default(v)`      | value or function used when omitted on insert            |
-| `.unique()`        | unique constraint                                        |
-| `.autoincrement()` | counted up by the database (`t.integer()`, `t.bigint()`) |
-| `.unsigned()`      | rejects negatives (`t.integer()`)                        |
+| modifier        | effect                                        |
+| :-------------- | :-------------------------------------------- |
+| `.primaryKey()` | primary key                                   |
+| `.nullable()`   | accepts `null`, optional on insert            |
+| `.default(v)`   | value or function used when omitted on insert |
+| `.unique()`     | unique constraint                             |
+
+| option                | of                           | effect                             |
+| :-------------------- | :--------------------------- | :--------------------------------- |
+| `unsigned: true`      | `t.integer()`, `t.bigint()`  | rejects negatives                  |
+| `autoIncrement: true` | `t.integer()`, `t.bigint()`  | counted up by the database         |
+| `length`              | `t.string()`                 | the most characters it holds (255) |
+| `caseInsensitive`     | `t.string()`                 | compares case-insensitively        |
+| `precision`, `scale`  | `t.decimal()`, both required | digits in all, and after the point |
+| `dimensions`          | `t.vector()`, required       | the numbers each vector has        |
 
 `t.timestamp()` values are `DateTime`s, which are always in UTC, to the
 millisecond. They also take ISO 8601 strings with an offset
 (`'2026-11-14T09:00:00-03:00'`), which are converted to UTC and truncated to the
 millisecond, and epoch milliseconds. Native `Date`s aren't taken. They're
 stored in UTC, so the database's time zone never matters. `t.date()` values
-are `Date`s of `@reasonable-stack/datetime`, and also take `YYYY-MM-DD` strings.
+are `Date`s of `@reasonable-stack/types`, and also take `YYYY-MM-DD` strings.
 
 `t.string()` holds up to 255 characters unless given a `length`, and
 `t.enum()`'s `n` is its longest value's length. `caseInsensitive` strings
@@ -184,16 +191,25 @@ the [pgvector](https://github.com/pgvector/pgvector) extension on postgres
 `t.json()` takes any [Standard Schema](https://standardschema.dev) (zod,
 valibot, arktype, ...).
 
-`.autoincrement()` columns are counted up by the database, so inserts and
+`t.decimal()` values are `Decimal`s of `@reasonable-stack/types`, which are
+exact. They also take numbers, bigints and strings (`'12.3'`), and are rounded
+half up to the column's `scale`, so they read back the way the database keeps
+them (`12.30` at scale 2). Values with more digits before the point than
+`precision − scale` are rejected. Sums and averages of decimals are decimals
+too, and `inc` takes decimals or numbers. On sqlite they're numbers, so
+they're exact up to a `precision` of 15; a wider column throws.
+
+`autoIncrement` columns are counted up by the database, so inserts and
 updates take no value of them. On sqlite, only the primary key can
 autoincrement.
 
 ### Custom types
 
-`t.custom()` defines a type of your own. You give it a primitive the database
-stores it as, a [Standard Schema](https://standardschema.dev) that validates
-its values, and the primitive's options. It returns a column builder. Wrap
-it in a function to call it like the built-in types:
+`t.custom()` defines a type of your own, and is the only way to validate a
+column with a schema of your own. You give it a primitive the database stores
+it as, a [Standard Schema](https://standardschema.dev) that validates its
+values, and the primitive's options, side by side. It returns a column
+builder. Wrap it in a function to call it like the built-in types:
 
 ```ts
 import { z } from 'zod';
@@ -202,7 +218,8 @@ const tc = {
   email: () => t.custom({
     primitive: 'STRING',
     schema: z.email(),
-    options: { caseInsensitive: true, length: 255 },
+    caseInsensitive: true,
+    length: 255,
   }),
 };
 
@@ -213,16 +230,20 @@ const contacts = table('contacts', {
 });
 ```
 
-| primitive                                                                             | options                                                   |
-| :------------------------------------------------------------------------------------ | :-------------------------------------------------------- |
-| `STRING`                                                                              | `{ length?, caseInsensitive? }`, `length` defaults to 255 |
-| `DECIMAL`                                                                             | `{ precision, scale }?`                                   |
-| `VECTOR`                                                                              | `{ dimensions }`, required                                |
-| `BIGINT` `BINARY` `BOOLEAN` `DATE` `FLOAT` `INTEGER` `JSON` `TEXT` `TIMESTAMP` `UUID` | none                                                      |
+| primitive                                                          | options                                                 | schema's output    |
+| :----------------------------------------------------------------- | :------------------------------------------------------ | :----------------- |
+| `STRING`                                                           | `length?`, `caseInsensitive?`, `length` defaults to 255 | `string`           |
+| `INTEGER`, `BIGINT`                                                | `unsigned?`, `autoIncrement?`                           | `number`, `bigint` |
+| `DECIMAL`                                                          | `precision`, `scale`, both required                     | `Decimal`          |
+| `VECTOR`                                                           | `dimensions`, required                                  | `number[]`         |
+| `BINARY` `BOOLEAN` `DATE` `FLOAT` `JSON` `TEXT` `TIMESTAMP` `UUID` | none                                                    | the primitive's    |
 
-A value has to pass the schema, and then also fit the column: a `STRING`'s
-length, a `VECTOR`'s dimensions. Options are checked when `t.custom()` is
-called, so a typo throws as soon as a table uses the type.
+The schema replaces the primitive's own, so it alone validates values: the
+options only shape the column, e.g. a `STRING`'s length is its `VARCHAR`'s.
+Its output has to be what the primitive stores (a `DateTime` for a
+`TIMESTAMP`, a `Decimal` for a `DECIMAL`), which TypeScript checks. Options
+are checked when `t.custom()` is called, so a typo throws as soon as a table
+uses the type.
 
 
 ## Migrations
@@ -439,7 +460,7 @@ await from(users).orderBy([exp.descNullLast(users.lastLoggedInAt)]).all(db);
 | `'IS'` `'IS NOT'`                             | `null` (nullable columns), `true` or `false` (booleans) |
 
 ```ts
-const lastWeek = nowUTC().sub(days(7)); // both from @reasonable-stack/datetime
+const lastWeek = nowUTC().sub(days(7)); // both from @reasonable-stack/types
 
 await from(tasks).where(tasks.status, 'IN', ['scheduled', 'running']).all(db);
 await from(tasks).where(tasks.status, 'NOT IN', ['succeeded']).all(db);

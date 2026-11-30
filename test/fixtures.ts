@@ -1,5 +1,5 @@
 import { randomUUIDv7 } from 'bun';
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { z } from 'zod/v4';
 import { type Infer, table, t } from '../src';
 import { create, createMigrator } from '../src/experimental-migrations';
@@ -24,8 +24,8 @@ export const tasks = table('tasks', {
   id: t.uuid().default(randomUUIDv7).primaryKey(),
   parentId: t.uuid().nullable(),
   status: t.enum(['scheduled', 'queued', 'running', 'succeeded', 'failed', 'canceled']),
-  attempts: t.integer().unsigned().default(0),
-  maxAttempts: t.integer().unsigned().default(3),
+  attempts: t.integer({ unsigned: true }).default(0),
+  maxAttempts: t.integer({ unsigned: true }).default(3),
   payload: t.embeds.one({
     kind: t.string(),
     params: t.record().default({}),
@@ -48,7 +48,7 @@ export const users = table('users', {
   id: t.uuid().default(randomUUIDv7).primaryKey(),
   name: t.string(),
   email: tc.email(),
-  logins: t.integer().unsigned().default(0),
+  logins: t.integer({ unsigned: true }).default(0),
   createdAt: t.timestamp().default(dt.nowUTC),
   updatedAt: t.timestamp().default(dt.nowUTC),
   lastLoggedInAt: t.timestamp().nullable(),

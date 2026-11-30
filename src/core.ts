@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import {
   type Column,
   type ColumnProps,
@@ -221,7 +221,7 @@ type Infer<T extends Table, M extends 'select' | 'insert' | 'update' = 'select'>
 }[M];
 
 type NumericKeys<C extends Columns> = {
-  [K in keyof C]: C[K] extends OmitOnUpdate ? never : C[K]['type'] extends NumericType ? K : never;
+  [K in keyof C]: C[K] extends OmitOnUpdate ? never : C[K]['primitive'] extends NumericType ? K : never;
 }[keyof C];
 
 // type only: TypeScript leaves class methods out of a spread's type, so
@@ -252,7 +252,7 @@ const defineTable = <N extends string, S extends Shape>(name: N, shape: S & NoIn
 };
 
 // the columns an insert takes values for: all but those that autoincrement
-const insertableOf = (cols: Column[]) => cols.filter(col => !col.autoincrement);
+const insertableOf = (cols: Column[]) => cols.filter(col => !col.autoIncrement);
 
 const byKey = (cols: Column[]) => Object.fromEntries(cols.map(col => [col.key, col]));
 
@@ -262,9 +262,11 @@ const parse = <T extends Table>(table: T, input: unknown) =>
 
 // ─── adapter contract ────────────────────────────────────────────────────────
 
+// the column is there for codecs that need its options, e.g. a decimal's
+// scale; values that aren't a column's (an aggregate, a bare param) have none
 type Codec = {
-  encode: (value: any) => unknown;
-  decode: (value: any) => unknown;
+  encode: (value: any, column?: Column) => unknown;
+  decode: (value: any, column?: Column) => unknown;
 };
 
 // the built-in adapters' names; other adapters may name themselves anything
@@ -274,7 +276,7 @@ type DialectName = 'postgres' | 'sqlite' | (string & {});
  * Everything that differs between database engines. SQL generation, param
  * collection, validation and encoding/decoding all live in the core.
  *
- * `type` returns a column's type, and `autoincrement` the DDL that makes the
+ * `type` returns a column's type, and `autoIncrement` the DDL that makes the
  * database count an autoincrement column up. Both throw for columns the
  * database can't have.
  *
@@ -300,9 +302,9 @@ interface Dialect {
   name: DialectName;
   placeholder(index: number): string;
   type(column: Column): string;
-  autoincrement(column: Column): string;
-  json(sql: string, path: string[], type: Primitive): string;
-  jsonOf(sql: string, type: Primitive): string;
+  autoIncrement(column: Column): string;
+  json(sql: string, path: string[], primitive: Primitive): string;
+  jsonOf(sql: string, primitive: Primitive): string;
   collect(entries: [key: string, sql: string][], filter: string | undefined): string;
   match(sql: string, pattern: string, regex: RegExp): string;
   // operators the database spells differently, e.g. ILIKE
@@ -334,10 +336,11 @@ const toJson = (col: Column, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
   if (col.fields && col.many) return (value as Row[]).map(item => toJson({ ...col, many: undefined }, item));
   if (col.fields) return Object.fromEntries(Object.values(col.fields).map(field => [field.key, toJson(field, (value as Row)[field.key])]));
-  if (col.type === 'TIMESTAMP') return (value as dt.DateTime).toISOString();
-  if (col.type === 'DATE') return (value as dt.Date).toISOString();
-  if (col.type === 'BIGINT') return String(value);
-  if (col.type === 'BINARY') return Buffer.from(value as Uint8Array).toString('hex');
+  if (col.primitive === 'TIMESTAMP') return (value as dt.DateTime).toISOString();
+  if (col.primitive === 'DATE') return (value as dt.Date).toISOString();
+  if (col.primitive === 'BIGINT') return String(value);
+  if (col.primitive === 'DECIMAL') return dt.Decimal.from(value as dt.Decimal).toString();
+  if (col.primitive === 'BINARY') return Buffer.from(value as Uint8Array).toString('hex');
 
   return value;
 };
@@ -348,24 +351,25 @@ const fromJson = (col: Column, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
   if (col.fields && col.many) return (value as Row[]).map(item => fromJson({ ...col, many: undefined }, item));
   if (col.fields) return Object.fromEntries(Object.values(col.fields).map(field => [field.key, fromJson(field, (value as Row)[field.key])]));
-  if (col.type === 'TIMESTAMP') return dt.DateTime.parse(typeof value === 'string' ? value : Number(value));
-  if (col.type === 'DATE') return dt.Date.parse(value as string);
-  if (col.type === 'VECTOR') return typeof value === 'string' ? JSON.parse(value) : value;
-  if (col.type === 'BIGINT') return BigInt(value as string);
-  if (col.type === 'BINARY') return new Uint8Array(Buffer.from(value as string, 'hex'));
-  if (NUMERIC.includes(col.type)) return Number(value);
-  if (col.type === 'BOOLEAN') return value === true || value === 1 || value === 1n;
+  if (col.primitive === 'TIMESTAMP') return dt.DateTime.parse(typeof value === 'string' ? value : Number(value));
+  if (col.primitive === 'DATE') return dt.Date.parse(value as string);
+  if (col.primitive === 'VECTOR') return typeof value === 'string' ? JSON.parse(value) : value;
+  if (col.primitive === 'BIGINT') return BigInt(value as string);
+  if (col.primitive === 'BINARY') return new Uint8Array(Buffer.from(value as string, 'hex'));
+  if (col.primitive === 'DECIMAL') return dt.Decimal.from(value as string | number).round(col.scale ?? 0);
+  if (NUMERIC.includes(col.primitive)) return Number(value);
+  if (col.primitive === 'BOOLEAN') return value === true || value === 1 || value === 1n;
 
   return value;
 };
 
 const encode = (dialect: Dialect, col: Column, value: unknown) => value === null || value === undefined
   ? null
-  : dialect.codecs[col.type].encode(col.type === 'JSON' ? toJson(col, value) : value);
+  : dialect.codecs[col.primitive].encode(col.primitive === 'JSON' ? toJson(col, value) : value, col);
 
 const decode = (dialect: Dialect, col: Column, value: unknown) => value === null || value === undefined
   ? null
-  : col.type === 'JSON' ? fromJson(col, dialect.codecs.JSON.decode(value)) : dialect.codecs[col.type].decode(value);
+  : col.primitive === 'JSON' ? fromJson(col, dialect.codecs.JSON.decode(value)) : dialect.codecs[col.primitive].decode(value, col);
 
 // ─── sql rendering ───────────────────────────────────────────────────────────
 
@@ -389,6 +393,7 @@ class SqlBuilder {
   param(value: unknown) {
     if (value instanceof dt.DateTime) value = this.dialect.codecs.TIMESTAMP.encode(value);
     if (value instanceof dt.Date) value = this.dialect.codecs.DATE.encode(value);
+    if (value instanceof dt.Decimal) value = this.dialect.codecs.DECIMAL.encode(value);
     this.params.push(value);
     return this.push(this.dialect.placeholder(this.params.length));
   }
@@ -433,7 +438,7 @@ const renderNode = (b: SqlBuilder, node: Node): SqlBuilder => {
     case 'ref': {
       const sql = refSql(node);
       if (node.path.length === 0) return b.push(sql);
-      return b.push(b.dialect.json(sql, node.path.map(field => field.name), node.path.at(-1)!.type));
+      return b.push(b.dialect.json(sql, node.path.map(field => field.name), node.path.at(-1)!.primitive));
     }
 
     case 'collect': {
@@ -522,9 +527,9 @@ const refSql = (node: Node & { kind: 'ref' }) => `${quote(node.alias)}.${quote(n
 // an operand as a value inside a JSON document: columns as `fromJson` reads
 // them, anything else as it is
 const renderJson = (b: SqlBuilder, node: Node) => {
-  if (node.kind === 'typed') return b.push(b.dialect.jsonOf(b.capture(() => renderNode(b, node.node)), node.col.type));
+  if (node.kind === 'typed') return b.push(b.dialect.jsonOf(b.capture(() => renderNode(b, node.node)), node.col.primitive));
   if (node.kind !== 'ref') return renderNode(b, node);
-  if (node.path.length === 0) return b.push(b.dialect.jsonOf(refSql(node), node.col.type));
+  if (node.path.length === 0) return b.push(b.dialect.jsonOf(refSql(node), node.col.primitive));
   return b.push(b.dialect.jsonOf(b.dialect.json(refSql(node), node.path.map(field => field.name), 'JSON'), 'JSON'));
 };
 
@@ -542,6 +547,14 @@ const valuesOf = (node: Node): Node => {
   return node;
 };
 
+// the DECIMAL column (or embedded field) a node reads, if any, whose sums and
+// averages are decimals too
+const decimalOf = (node: Node): Column | undefined => {
+  const values = valuesOf(node);
+  const col = values.kind === 'typed' ? values.col : values.kind === 'ref' ? values.path.at(-1) ?? values.col : undefined;
+  return col?.primitive === 'DECIMAL' ? col : undefined;
+};
+
 // values compared with a column are encoded the way the column stores them
 const encodeFor = (dialect: Dialect, operand: Node, value: unknown) => {
   const node = valuesOf(operand);
@@ -550,13 +563,14 @@ const encodeFor = (dialect: Dialect, operand: Node, value: unknown) => {
   if (node.path.length === 0) return encode(dialect, node.col, value);
 
   const leaf = node.path.at(-1)!;
-  return leaf.type === 'JSON' ? dialect.codecs.JSON.encode(toJson(leaf, value)) : toJson(leaf, value);
+  return leaf.primitive === 'JSON' ? dialect.codecs.JSON.encode(toJson(leaf, value)) : toJson(leaf, value);
 };
 
 const decodeFor = (dialect: Dialect, operand: Node) => (value: unknown) => {
   const node = valuesOf(operand);
   if (node.kind === 'typed') return decode(dialect, node.col, value);
-  if (node.kind === 'call' && node.fn === 'AVG') return value === null || value === undefined ? null : Number(value);
+  if (node.kind === 'call' && node.fn === 'AVG') return value === null || value === undefined ? null : decimalOf(node.arg) ? dt.Decimal.from(value as string | number) : Number(value);
+  if (node.kind === 'call' && node.fn === 'SUM' && decimalOf(node.arg)) return dt.Decimal.from((value ?? 0) as string | number | bigint).round(decimalOf(node.arg)!.scale ?? 0);
   if (node.kind === 'call') return Number(value ?? 0);
   if (node.kind === 'collect') return (dialect.codecs.JSON.decode(value) as Row[])
     .map(row => Object.fromEntries(node.fields.map(([key, field]) => [key, fromJsonFor(field, row[key])])));
@@ -565,7 +579,7 @@ const decodeFor = (dialect: Dialect, operand: Node) => (value: unknown) => {
 
   const leaf = node.path.at(-1)!;
   if (value === null || value === undefined) return null;
-  return fromJson(leaf, leaf.type === 'JSON' ? dialect.codecs.JSON.decode(value) : value);
+  return fromJson(leaf, leaf.primitive === 'JSON' ? dialect.codecs.JSON.decode(value) : value);
 };
 
 // ─── expressions ─────────────────────────────────────────────────────────────
@@ -618,7 +632,7 @@ const TEXTUAL: readonly Primitive[] = ['STRING', 'TEXT'];
 const COLUMN_OPS: readonly Op[] = ['=', '!=', '<', '<=', '>', '>=', 'IS DISTINCT FROM', 'IS NOT DISTINCT FROM'];
 
 const assertTextual = (what: string, node: Node) => {
-  if (node.kind === 'ref' && !TEXTUAL.includes((node.path.at(-1) ?? node.col).type)) {
+  if (node.kind === 'ref' && !TEXTUAL.includes((node.path.at(-1) ?? node.col).primitive)) {
     raise(`${what} only takes text columns, "${[node.alias, node.col.key, ...node.path.map(field => field.key)].join('.')}" isn't one`);
   }
 };
@@ -689,10 +703,14 @@ const not = <E extends Predicate>(expr: E) =>
 const call = (fn: Fn, distinct?: true) => (arg: Operand) => operand({ kind: 'call', fn, arg: arg[NODE], ...(distinct && { distinct }) });
 
 type Counted = <O extends Operand>(arg: O) => Operand<AliasesOf<O>, number, never>;
-type Summed = <O extends Operand<string, number | null>>(arg: O) => Operand<AliasesOf<O>, number, never>;
+// sums of decimals are decimals, so they stay exact
+type Summed = {
+  <O extends Operand<string, dt.Decimal | null>>(arg: O): Operand<AliasesOf<O>, dt.Decimal, never>;
+  <O extends Operand<string, number | null>>(arg: O): Operand<AliasesOf<O>, number, never>;
+};
 
 // values with an order to them (booleans have none on postgres)
-type Orderable = number | bigint | string | dt.DateTime | dt.Date;
+type Orderable = number | bigint | string | dt.DateTime | dt.Date | dt.Decimal;
 
 // type only: marks the aggregates that read null out of no rows. Every group
 // has a row, so they only do without a `groupBy` (see `Projected`)
@@ -702,8 +720,12 @@ type Emptiable = { readonly [EMPTY]: true };
 // table's rows are missing (in an outer join), or there are no rows at all
 type Picked = <O extends Operand<string, Orderable | null>>(arg: O) => Operand<AliasesOf<O>, ValueOf<O>, NullsOf<O>> & Emptiable;
 
-// an average is a float, null like the lowest and highest values are
-type Averaged = <O extends Operand<string, number | null>>(arg: O) => Operand<AliasesOf<O>, number | Extract<ValueOf<O>, null>, NullsOf<O>> & Emptiable;
+// an average is a float (a decimal, of decimals), null like the lowest and
+// highest values are
+type Averaged = {
+  <O extends Operand<string, dt.Decimal | null>>(arg: O): Operand<AliasesOf<O>, dt.Decimal | Extract<ValueOf<O>, null>, NullsOf<O>> & Emptiable;
+  <O extends Operand<string, number | null>>(arg: O): Operand<AliasesOf<O>, number | Extract<ValueOf<O>, null>, NullsOf<O>> & Emptiable;
+};
 
 // the operands (and plain values) of a coalesce that never read null, and
 // those that read null only when a join leaves their table's row missing
@@ -917,21 +939,22 @@ const runReturning = async (db: IDatabase, b: SqlBuilder, table: Table, returnin
 
 type Changes<C extends Columns> = {
   set?: InferForUpdate<C>;
-  inc?: { [K in NumericKeys<C>]?: number };
+  inc?: { [K in NumericKeys<C>]?: C[K]['primitive'] extends 'DECIMAL' ? number | dt.Decimal : number };
 };
 
 type Assignment = { col: Column; op: 'set' | 'inc' | 'replace'; value?: unknown };
 
 const parseChanges = (table: Table, { set = {}, inc = {}, replace = [] }: { set?: Row; inc?: Row; replace?: string[] }) => {
-  const updatable = byKey(columnsOf(table).filter(col => !col.autoincrement && !col.primaryKey));
+  const updatable = byKey(columnsOf(table).filter(col => !col.autoIncrement && !col.primaryKey));
   const updatableColumn = (key: string) => updatable[key] ?? raise(`"${key}" isn't an updatable column of "${table[NAME]}"`);
 
   const sets = validate(updatable, set, { partial: true });
 
   const incs = Object.entries(inc).filter(([, by]) => by !== undefined).map(([key, by]) => {
     const col = updatableColumn(key);
-    if (!NUMERIC.includes(col.type)) throw new Error(`"${key}" isn't a numeric column of "${table[NAME]}"`);
-    if (!Number.isFinite(by)) throw new ValidationError([{ path: [key], message: 'must be a finite number' }]);
+    if (!NUMERIC.includes(col.primitive)) throw new Error(`"${key}" isn't a numeric column of "${table[NAME]}"`);
+    if (col.primitive === 'DECIMAL' && by instanceof dt.Decimal) return { col, op: 'inc', value: by };
+    if (!Number.isFinite(by)) throw new ValidationError([{ path: [key], message: col.primitive === 'DECIMAL' ? 'must be a decimal or a finite number' : 'must be a finite number' }]);
     return { col, op: 'inc', value: by };
   });
 
@@ -950,7 +973,8 @@ const assertChanges = (assignments: Assignment[], empty: string) => assignments.
 const renderAssignments = (b: SqlBuilder, assignments: Assignment[], qualifier: string) => b
   .join(assignments, ', ', ({ col, op, value }) => {
     if (op === 'replace') return b.push(quote(col.name), ' = EXCLUDED.', quote(col.name));
-    if (op === 'inc') return b.push(quote(col.name), ' = ', quote(qualifier), '.', quote(col.name), ' + ').param(value);
+    // decimals are incremented by one sent the way the column stores them, so it stays exact
+    if (op === 'inc') return b.push(quote(col.name), ' = ', quote(qualifier), '.', quote(col.name), ' + ').param(col.primitive === 'DECIMAL' ? encode(b.dialect, col, value) : value);
     return b.push(quote(col.name), ' = ').param(encode(b.dialect, col, value));
   });
 
@@ -1441,7 +1465,7 @@ const renderColumnDefinition = (dialect: Dialect, col: Column) => [
   quote(col.name),
   dialect.type(col),
   col.primaryKey && 'PRIMARY KEY',
-  col.autoincrement && dialect.autoincrement(col),
+  col.autoIncrement && dialect.autoIncrement(col),
   !col.nullable && 'NOT NULL',
   col.unique && 'UNIQUE',
 ].filter(Boolean).join(' ');

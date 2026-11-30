@@ -1,3 +1,4 @@
+import { Decimal } from '@reasonable-stack/types';
 import { randomUUIDv7 } from 'bun';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { from, into, t, table } from '../src';
@@ -334,6 +335,16 @@ suite('alter.table', (fresh, { columnsOf, tablesOf, indexesOf }) => {
     const flagged = table('tasks', { id: t.uuid().default(randomUUIDv7).primaryKey(), flagged: t.boolean() });
 
     expect((await from(flagged).select({ flagged: flagged.flagged }).all(db))).toEqual([{ flagged: true }, { flagged: true }]);
+  });
+
+  test('backfills decimals exactly, at the column\'s scale', async () => {
+    await alter.table('tasks').addColumn('cost', t.decimal({ precision: 8, scale: 2 }), { backfill: Decimal.parse('1.5') }).run(db);
+    await alter.table('tasks').addColumn('fee', t.decimal({ precision: 8, scale: 2 }).nullable(), { backfill: Decimal.parse('0.10') }).run(db);
+
+    const costs = table('tasks', { id: t.uuid().default(randomUUIDv7).primaryKey(), cost: t.decimal({ precision: 8, scale: 2 }), fee: t.decimal({ precision: 8, scale: 2 }).nullable() });
+    const rows = await from(costs).select({ cost: costs.cost, fee: costs.fee }).all(db);
+
+    expect(rows.map(row => [row.cost.toString(), row.fee?.toString()])).toEqual([['1.50', '0.10'], ['1.50', '0.10']]);
   });
 
   test('refuses a required column without a backfill', () => {

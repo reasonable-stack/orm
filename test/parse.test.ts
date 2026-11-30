@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { describe, expect, test } from 'bun:test';
 import { parse } from '../src';
 import { type TaskInsert, type UserInsert, jane, tasks, users } from './fixtures';

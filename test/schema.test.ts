@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { describe, expect, test } from 'bun:test';
 import { table, t } from '../src';
 import { type EventKind, type Status, type Task, type TaskInsert, type TaskUpdate, type User, type UserInsert, type UserUpdate, tasks, users } from './fixtures';

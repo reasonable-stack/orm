@@ -1,5 +1,5 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { raise } from './utils.js';
 import type { Codec, Column, Dialect, IDatabase, ILogger, Primitive, Row } from './core.js';
 
@@ -22,10 +22,17 @@ const noVectors = (col?: Column): never => {
   throw new Error(`SQLite has no vector type${col ? `, column "${col.name}" can't be one` : ''}`);
 };
 
+// decimals are kept with NUMERIC affinity, so they compare and sort as
+// numbers, which means as doubles: exact up to 15 significant digits
+const MAX_PRECISION = 15;
+
 const type = (col: Column) => {
-  if (col.type === 'VECTOR') return noVectors(col);
-  if (col.type === 'STRING' && col.caseInsensitive) return 'TEXT COLLATE NOCASE';
-  return TYPES[col.type];
+  if (col.primitive === 'VECTOR') return noVectors(col);
+  if (col.primitive === 'DECIMAL' && col.precision! > MAX_PRECISION) {
+    throw new Error(`SQLite keeps decimals exact up to a precision of ${MAX_PRECISION}, column "${col.name}" has ${col.precision}`);
+  }
+  if (col.primitive === 'STRING' && col.caseInsensitive) return 'TEXT COLLATE NOCASE';
+  return TYPES[col.primitive];
 };
 
 const identity = <T>() => ({
@@ -40,25 +47,43 @@ const numeric: Codec = {
   decode: (value: number | bigint) => Number(value),
 };
 
+// stored as numbers (see `MAX_PRECISION`), so they're read back at the
+// column's scale: `12.30` is stored as 12.3
+const decimal: Codec = {
+  encode: (value: dt.Decimal | number | string) => dt.Decimal.from(value).toString(),
+  decode: (value: number | bigint | string, col?: Column) => col?.scale === undefined
+    ? dt.Decimal.from(value)
+    : dt.Decimal.from(value).round(col.scale),
+};
+
 // sqlite's JSON paths quote each key, so that any key is a valid one
 const jsonPath = (path: string[]) => `'$${path.map(key => `."${key.replaceAll('"', '\\"').replaceAll('\'', '\'\'')}"`).join('')}'`;
 
 const literal = (str: string) => `'${str.replaceAll('\'', '\'\'')}'`;
 
 // how columns read inside a JSON document: JSON columns as documents, and
-// bigints and binaries as strings, which JSON can't hold otherwise
-const jsonOf = (sql: string, type: Primitive) => {
-  if (type === 'JSON') return `json(${sql})`;
-  if (type === 'BIGINT') return `CAST(${sql} AS TEXT)`;
-  if (type === 'BINARY') return `CASE WHEN ${sql} IS NULL THEN NULL ELSE lower(hex(${sql})) END`;
+// bigints, decimals and binaries as strings, which JSON can't hold (exactly)
+// otherwise
+const jsonOf = (sql: string, primitive: Primitive) => {
+  if (primitive === 'JSON') return `json(${sql})`;
+  if (primitive === 'BIGINT' || primitive === 'DECIMAL') return `CAST(${sql} AS TEXT)`;
+  if (primitive === 'BINARY') return `CASE WHEN ${sql} IS NULL THEN NULL ELSE lower(hex(${sql})) END`;
   return sql;
+};
+
+// decimals are strings inside JSON documents, so they're cast back to
+// numbers to compare and sort as such
+const json = (sql: string, path: string[], primitive: Primitive) => {
+  if (primitive === 'JSON') return `${sql} -> ${jsonPath(path)}`;
+  if (primitive === 'DECIMAL') return `CAST(${sql} ->> ${jsonPath(path)} AS NUMERIC)`;
+  return `${sql} ->> ${jsonPath(path)}`;
 };
 
 const dialect: Dialect = {
   name: 'sqlite',
   placeholder: () => '?',
   type,
-  autoincrement: (col) => col.primaryKey
+  autoIncrement: (col) => col.primaryKey
     ? 'AUTOINCREMENT'
     : raise(`SQLite can only autoincrement primary keys, column "${col.name}" isn't one`),
   // LIKE already ignores the case of ASCII letters
@@ -73,13 +98,13 @@ const dialect: Dialect = {
     const object = `json_object(${entries.map(([key, sql]) => `${literal(key)}, ${sql}`).join(', ')})`;
     return `json_group_array(${object})${filter ? ` FILTER (WHERE ${filter})` : ''}`;
   },
-  json: (sql, path, type) => `${sql} ${type === 'JSON' ? '->' : '->>'} ${jsonPath(path)}`,
+  json,
   codecs: {
     BIGINT:    { encode: (value: bigint) => value, decode: (value: number | bigint) => BigInt(value) },
     BINARY:    { encode: (value: Uint8Array) => value, decode: (value: Uint8Array) => new Uint8Array(value) },
     BOOLEAN:   { encode: (value: boolean) => (value ? 1 : 0), decode: (value: number | bigint) => Number(value) === 1 },
     DATE:      { encode: (value: dt.Date) => value.toISOString(), decode: (value: string) => dt.Date.parse(value) },
-    DECIMAL:   numeric,
+    DECIMAL:   decimal,
     FLOAT:     numeric,
     INTEGER:   numeric,
     JSON:      { encode: (value) => JSON.stringify(value), decode: (value: string) => JSON.parse(value) },

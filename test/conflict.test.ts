@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { beforeEach, expect, test } from 'bun:test';
 import { from, into } from '../src';
 import { type User, jane, users } from './fixtures';

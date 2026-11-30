@@ -1,4 +1,4 @@
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod/v4';
 import { type Infer, exp, from, into, t, table } from '../src';
@@ -6,11 +6,11 @@ import { create } from '../src/experimental-migrations';
 import { type Database, type Equals, type RequiredKeys, assert, suite } from './helpers';
 
 const things = table('things', {
-  seq: t.integer().autoincrement().primaryKey(),
+  seq: t.integer({ autoIncrement: true }).primaryKey(),
   blob: t.binary().nullable(),
   flag: t.boolean().default(false),
   day: t.date(),
-  amount: t.decimal(),
+  amount: t.decimal({ precision: 12, scale: 4 }),
   price: t.decimal({ precision: 10, scale: 2 }).nullable(),
   ratio: t.float(),
   count: t.integer(),
@@ -27,7 +27,7 @@ type ThingInsert = Infer<typeof things, 'insert'>;
 
 const thing = (overrides: Partial<ThingInsert> = {}): ThingInsert => ({
   day: dt.Date.parse('2026-11-14'),
-  amount: 1.5,
+  amount: dt.Decimal.parse('1.5000'),
   ratio: 0.25,
   count: 7,
   body: 'body',
@@ -51,7 +51,7 @@ suite('primitive types', (fresh) => {
     const row = thing({
       blob: new Uint8Array([0, 1, 255]),
       flag: true,
-      price: 12.34,
+      price: dt.Decimal.parse('12.34'),
       huge: HUGE,
       label: 'Hello',
       code: 'abcdefgh',
@@ -67,7 +67,7 @@ suite('primitive types', (fresh) => {
   test('round-trip every type through a collect', async () => {
     const meta = { huge: HUGE, day: dt.Date.parse('2024-02-29'), blob: new Uint8Array([9, 8]), active: true };
     const inserted = await into(things).values([
-      thing({ blob: new Uint8Array([0, 1, 255]), flag: true, price: 12.34, huge: HUGE, label: 'Hello', code: 'abcdefgh', meta }),
+      thing({ blob: new Uint8Array([0, 1, 255]), flag: true, price: dt.Decimal.parse('12.34'), huge: HUGE, label: 'Hello', code: 'abcdefgh', meta }),
       thing(),
     ]).insert(db);
 
@@ -82,7 +82,7 @@ suite('primitive types', (fresh) => {
     expect(inserted).toMatchObject({ blob: null, flag: false, price: null, huge: null, label: null, code: null, meta: null });
   });
 
-  describe('t.integer().autoincrement()', () => {
+  describe('t.integer({ autoIncrement: true })', () => {
     test('is counted up by the database', async () => {
       const inserted = await into(things).values([thing(), thing(), thing()]).insert(db, { returning: ['seq'] });
 
@@ -180,11 +180,99 @@ suite('primitive types', (fresh) => {
     });
   });
 
-  describe('t.decimal()', () => {
-    test('compares as a number', async () => {
-      await into(things).values([thing({ price: 9.99 }), thing({ price: 10.01 })]).insert(db);
+  describe('t.decimal({ precision, scale })', () => {
+    const d = (value: string) => dt.Decimal.parse(value);
+    const prices = async () => (await from(things).orderBy([things.seq]).select({ price: things.price }).all(db)).map(row => row.price?.toString());
 
-      expect(await from(things).where(things.price, '>', 10).select({ price: things.price }).all(db)).toEqual([{ price: 10.01 }]);
+    test('reads values back as decimals at its scale, trailing zeros included', async () => {
+      await into(things).values([thing({ price: '12.3' }), thing({ price: 7 }), thing({ price: d('0.10') })]).insert(db);
+
+      expect(await prices()).toEqual(['12.30', '7.00', '0.10']);
+      expect((await from(things).select({ price: things.price }).one(db))!.price).toBeInstanceOf(dt.Decimal);
+    });
+
+    test('rounds half up to its scale, and rejects values its precision can\'t hold', async () => {
+      await into(things).values([thing({ price: '1.005' }), thing({ price: '-1.005' })]).insert(db);
+
+      expect(await prices()).toEqual(['1.01', '-1.01']);
+      await expect(into(things).values(thing({ price: '123456789' })).insert(db)).rejects.toThrow('must have at most 8 digits before the decimal point');
+      await expect(into(things).values(thing({ price: 'abc' })).insert(db)).rejects.toThrow('must be a valid decimal');
+    });
+
+    test('compares as a number', async () => {
+      await into(things).values([thing({ price: d('9.99') }), thing({ price: d('10.01') }), thing({ price: d('100.00') })]).insert(db);
+
+      expect(await from(things).where(things.price, '>', d('10')).orderBy([things.price]).select({ price: things.price }).all(db)).toEqual([{ price: d('10.01') }, { price: d('100.00') }]);
+    });
+
+    test('sums and averages exactly', async () => {
+      await into(things).values([thing({ price: d('0.10') }), thing({ price: d('0.20') }), thing()]).insert(db);
+
+      const row = await from(things).select({ sum: exp.sum(things.price), avg: exp.avg(things.price), max: exp.max(things.price) }).one(db);
+
+      expect(row!.sum.toString()).toBe('0.30');
+      expect(row!.avg!.round(2).toString()).toBe('0.15');
+      expect(row!.max!.toString()).toBe('0.20');
+      expect((await from(things).where(things.price, 'IS', null).select({ sum: exp.sum(things.price) }).one(db))!.sum.toString()).toBe('0.00');
+    });
+
+    test('increments exactly, by a decimal or a number', async () => {
+      await into(things).values(thing({ price: d('0.10') })).insert(db);
+
+      await from(things).update(db, { inc: { price: d('0.20') } });
+      await from(things).update(db, { inc: { price: 0.05 } });
+
+      expect(await prices()).toEqual(['0.35']);
+    });
+
+    test('takes decimals in fragments\' params', async () => {
+      await into(things).values([thing({ price: d('9.99') }), thing({ price: d('10.01') })]).insert(db);
+
+      expect(await from(things).where(things.price, '<', d('10.00')).count(db)).toBe(1);
+    });
+
+    describe('embedded', () => {
+      const orders = table('orders', {
+        id: t.integer({ autoIncrement: true }).primaryKey(),
+        line: t.embeds.one({ price: t.decimal({ precision: 8, scale: 2 }) }),
+      });
+
+      beforeEach(async () => {
+        await create.table(orders).run(db);
+        await into(orders).values([{ line: { price: '9.5' } }, { line: { price: '10.25' } }, { line: { price: '100' } }]).insert(db);
+      });
+
+      test('keeps decimals exact, at their scale', async () => {
+        const rows = await from(orders).orderBy([orders.id]).all(db);
+
+        expect(rows.map(row => row.line.price.toString())).toEqual(['9.50', '10.25', '100.00']);
+      });
+
+      test('compares and sorts them as numbers', async () => {
+        const rows = await from(orders).where(orders.line.price, '>', d('9.99')).orderBy([exp.desc(orders.line.price)]).select({ price: orders.line.price }).all(db);
+
+        expect(rows.map(row => row.price.toString())).toEqual(['100.00', '10.25']);
+      });
+
+      test('reads them through a collect', async () => {
+        const row = await from(orders).select({ all: exp.collect(orders) }).one(db);
+
+        expect(row!.all.toSorted((x, y) => x.id - y.id).map(order => order.line.price.toString())).toEqual(['9.50', '10.25', '100.00']);
+      });
+    });
+
+    test('holds precisions beyond 15 digits on postgres only, since sqlite keeps doubles', async () => {
+      const wide = table('wide', { n: t.decimal({ precision: 20, scale: 2 }) });
+
+      if (db.dialect.name === 'sqlite') {
+        expect(() => create.table(wide).run(db)).toThrow('SQLite keeps decimals exact up to a precision of 15, column "n" has 20');
+        return;
+      }
+
+      await create.table(wide).run(db);
+      await into(wide).values({ n: '123456789012345678.91' }).insert(db);
+
+      expect((await from(wide).one(db))!.n.toString()).toBe('123456789012345678.91');
     });
   });
 
@@ -221,8 +309,8 @@ assert<Equals<Thing, {
   blob: Bytes | null;
   flag: boolean;
   day: dt.Date;
-  amount: number;
-  price: number | null;
+  amount: dt.Decimal;
+  price: dt.Decimal | null;
   ratio: number;
   count: number;
   huge: bigint | null;
@@ -240,6 +328,9 @@ assert<Equals<'seq' extends keyof Infer<typeof things, 'update'> ? true : false,
 export const typeChecks = async (db: Database) => {
   // @ts-expect-error autoincrement columns are counted up by the database
   into(things).values({ ...thing(), seq: 1 });
+
+  // @ts-expect-error decimals take a precision and a scale
+  t.decimal();
 
   // @ts-expect-error decimals can't have a scale without a precision
   t.decimal({ scale: 2 });
@@ -267,6 +358,10 @@ export const typeChecks = async (db: Database) => {
   // @ts-expect-error only booleans can be tested for true or false
   from(things).where(things.label, 'IS', true);
 
-  // bigint and decimal columns can be incremented
+  // bigint and decimal columns can be incremented, decimals by decimals too
   from(things).update(db, { inc: { huge: 1, amount: 0.5 } });
+  from(things).update(db, { inc: { amount: dt.Decimal.parse('0.5') } });
+
+  // @ts-expect-error only decimals are incremented by decimals
+  from(things).update(db, { inc: { count: dt.Decimal.parse('1') } });
 };

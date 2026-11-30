@@ -5,7 +5,7 @@
     "": {
       "name": "@reasonable-stack/orm",
       "dependencies": {
-        "@reasonable-stack/datetime": "^0.3.0",
+        "@reasonable-stack/types": "^0.3.0",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -17,7 +17,7 @@
     },
   },
   "packages": {
-    "@reasonable-stack/datetime": ["@reasonable-stack/datetime@0.3.0", "", { "peerDependencies": { "typescript": ">=5.1.6" } }, "sha512-7mLHIlFKSKLy2JSyi2TNwXbHaIid48O4qJtzdyhOlaE3XA4bzZUu8Ac5mIrNtFg78JHPS23oFAOqqPo4B6b5sg=="],
+    "@reasonable-stack/types": ["@reasonable-stack/types@0.3.0", "", { "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-jGdWgBJ2OzwJiGSbZ4awF9d2Q7gCTi0MR7Om5mRT2ZgVV6Wek4vzvB9Rjyw+/aXX3R+P/kXoVdv55p6z8IOd3Q=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

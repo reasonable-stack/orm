@@ -1,5 +1,5 @@
 import { randomUUIDv7 } from 'bun';
-import * as dt from '@reasonable-stack/datetime';
+import * as dt from '@reasonable-stack/types';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { f, from, into, t } from '../src';
 import { jane, minutesAgo, task, tasks, users } from './fixtures';
@@ -36,7 +36,7 @@ suite('column types', (fresh, adapter) => {
     });
   });
 
-  describe('t.integer().unsigned()', () => {
+  describe('t.integer({ unsigned: true })', () => {
     test('takes zero and positives', async () => {
       const [row] = await into(tasks).values(task({ attempts: 0, maxAttempts: 10 })).insert(db);
 
