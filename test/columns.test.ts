@@ -31,6 +31,15 @@ const embeddings = table('embeddings', {
   alt: t.custom({ primitive: 'VECTOR', schema: z.array(z.number()).length(2), dimensions: 2 }).nullable(),
 });
 
+// a generated column that isn't the primary key, and a counter of generations
+let minted = 0;
+
+const tokens = table('tokens', {
+  id: t.uuid().primaryKey().generated(randomUUIDv7),
+  code: t.string({ length: 8 }).generated(() => `code-${++minted}`).unique(),
+  label: t.string(),
+});
+
 const ddlOf = (sqls: string[], name: string) => sqls.find(sql => sql.startsWith(`CREATE TABLE "${name}"`))!;
 
 // ─── suites ──────────────────────────────────────────────────────────────────
@@ -151,6 +160,46 @@ suite('columns', (fresh, adapter) => {
     });
   });
 
+  describe('.generated(fn)', () => {
+    beforeEach(async () => {
+      await create.table(tokens).run(db);
+    });
+
+    test('calls fn for each row inserted', async () => {
+      const before = minted;
+      const rows = await into(tokens).values([{ label: 'a' }, { label: 'b' }]).insert(db);
+
+      expect(rows.map(row => row.code)).toEqual([`code-${before + 1}`, `code-${before + 2}`]);
+      expect(rows[0]!.id).toBeString();
+      expect(rows[0]!.id).not.toBe(rows[1]!.id);
+      expect(await from(tokens).orderBy([exp.asc(tokens.label)]).all(db)).toEqual(rows);
+    });
+
+    test('takes no value on insert', async () => {
+      await expect(into(tokens).values({ code: 'mine', label: 'a' } as never).insert(db)).rejects.toThrow('unknown field');
+    });
+
+    test('isn\'t updated, on update or on conflict', async () => {
+      await into(tokens).values({ label: 'a' }).insert(db);
+
+      await expect(from(tokens).update(db, { set: { code: 'mine' } as never })).rejects.toThrow('unknown field');
+      await expect(into(tokens).values({ label: 'b' }).insert(db, {
+        conflict: { on: ['label'], do: { set: { code: 'mine' } as never } },
+      })).rejects.toThrow('unknown field');
+    });
+
+    test('validates what fn returns', async () => {
+      const bad = table('bad', { id: t.uuid().primaryKey().generated(() => 'not-a-uuid') });
+      await create.table(bad).run(db);
+
+      await expect(into(bad).values({}).insert(db)).rejects.toThrow(ValidationError);
+    });
+
+    test('is a plain column in the database', () => {
+      expect(ddlOf(sqls, 'tokens')).toContain(isPostgres ? '"code" VARCHAR(8) NOT NULL UNIQUE' : '"code" TEXT NOT NULL UNIQUE');
+    });
+  });
+
   describe('t.vector()', () => {
     test('rejects values without exactly its dimensions', async () => {
       await expect(into(embeddings).values({ label: 'a', vec: [1, 2] }).insert(db)).rejects.toThrow('must have exactly 3 dimensions, got 2');
@@ -234,6 +283,16 @@ describe('column options', () => {
   test('embedded fields can\'t autoincrement', () => {
     expect(() => t.embeds.one({ n: t.integer({ autoIncrement: true }) })).toThrow('"n" is an embedded field, which can\'t autoincrement');
   });
+
+  test('embedded fields can\'t be generated', () => {
+    expect(() => t.embeds.many({ id: t.uuid().generated(randomUUIDv7) })).toThrow('"id" is an embedded field, which can\'t be generated');
+  });
+
+  test('a generated column has no default, and doesn\'t autoincrement', () => {
+    expect(() => t.uuid().default(randomUUIDv7).generated(randomUUIDv7)).toThrow('A column with a default can\'t be generated');
+    expect(() => t.uuid().generated(randomUUIDv7).default(randomUUIDv7)).toThrow('A generated column can\'t have a default');
+    expect(() => t.integer({ autoIncrement: true }).generated(() => 1)).toThrow('An autoincrement column can\'t be generated');
+  });
 });
 
 // ─── type-level ──────────────────────────────────────────────────────────────
@@ -254,11 +313,23 @@ assert<Equals<Counter, { id: bigint; label: string }>>();
 assert<Equals<keyof CounterInsert, 'label'>>();
 assert<Equals<keyof CounterUpdate, 'label'>>();
 
+// generated columns are neither inserted nor updated
+type Token = Infer<typeof tokens>;
+type TokenInsert = Infer<typeof tokens, 'insert'>;
+type TokenUpdate = Infer<typeof tokens, 'update'>;
+
+assert<Equals<Token, { id: string; code: string; label: string }>>();
+assert<Equals<keyof TokenInsert, 'label'>>();
+assert<Equals<keyof TokenUpdate, 'label'>>();
+
 assert<Equals<Embedding, { id: number; label: string; vec: number[]; alt: number[] | null }>>();
 
 export const typeChecks = () => {
   // @ts-expect-error only integers and bigints autoincrement
   t.string({ autoIncrement: true });
+
+  // @ts-expect-error fn returns the column's values
+  t.uuid().generated(() => 1);
 
   // @ts-expect-error only integers and bigints are unsigned
   t.float({ unsigned: true });

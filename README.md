@@ -158,12 +158,13 @@ Keys are camelCase in TypeScript and snake_case in the database
 | `t.embeds.one({ ... })`                    | an object                 | `JSONB`              | `TEXT`                |
 | `t.embeds.many({ ... })`                   | an array of objects       | `JSONB`              | `TEXT`                |
 
-| modifier        | effect                                        |
-| :-------------- | :-------------------------------------------- |
-| `.primaryKey()` | primary key                                   |
-| `.nullable()`   | accepts `null`, optional on insert            |
-| `.default(v)`   | value or function used when omitted on insert |
-| `.unique()`     | unique constraint                             |
+| modifier         | effect                                          |
+| :--------------- | :---------------------------------------------- |
+| `.primaryKey()`  | primary key                                     |
+| `.nullable()`    | accepts `null`, optional on insert              |
+| `.default(v)`    | value or function used when omitted on insert   |
+| `.generated(fn)` | set to `fn()` on insert, never given or updated |
+| `.unique()`      | unique constraint                               |
 
 | option                | of                           | effect                             |
 | :-------------------- | :--------------------------- | :--------------------------------- |
@@ -202,6 +203,19 @@ they're exact up to a `precision` of 15; a wider column throws.
 `autoIncrement` columns are counted up by the database, so inserts and
 updates take no value of them. On sqlite, only the primary key can
 autoincrement.
+
+`.generated(fn)` columns are set to `fn()` on every insert, so inserts and
+updates take no value of them either, unlike `.default(fn)` columns, which
+take one in place of `fn()`. What `fn` returns is validated like a given
+value. A generated column has no default, doesn't autoincrement, and can't be
+an embedded field:
+
+```ts
+const sessions = table('sessions', {
+  id: t.uuid().primaryKey().generated(randomUUIDv7),
+  token: t.string({ length: 64 }).generated(newToken).unique(),
+});
+```
 
 ### Custom types
 

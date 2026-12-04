@@ -66,6 +66,7 @@ type ColumnProps<S extends std.Schema = std.Schema> = {
   primitive: Primitive;
   schema: S;
   default?: unknown;
+  generated?: () => unknown; // called on insert, for a value nobody gives
   autoIncrement?: true;
   unsigned?: true;
   length?: number;
@@ -93,7 +94,15 @@ class ColumnBuilder<P extends ColumnProps> {
   constructor(public readonly props: P) { }
 
   default(value: std.output<P['schema']> | (() => std.output<P['schema']>)) {
+    if (this.props.generated) throw new Error('A generated column can\'t have a default');
     return new ColumnBuilder({ ...this.props, default: value } as Expand<P & { default: typeof value }>);
+  }
+
+  // set to `fn()` on insert, and left out of what inserts and updates take
+  generated(fn: () => std.output<P['schema']>) {
+    if ('default' in this.props) throw new Error('A column with a default can\'t be generated');
+    if (this.props.autoIncrement) throw new Error('An autoincrement column can\'t be generated');
+    return new ColumnBuilder({ ...this.props, generated: fn } as Expand<P & { generated: typeof fn }>);
   }
 
   // nullable in the database, and optional on insert
@@ -214,14 +223,16 @@ const columnsOfShape = (shape: Shape) => Object.fromEntries(
 // embedded fields keep their keys as they are inside the JSON document. They
 // aren't columns of their own, so they're never inserted or updated alone
 const fieldsOfShape = (shape: Shape) => Object.fromEntries(
-  Object.entries(shape).map(([key, { props }]) => props.autoIncrement
-    ? raise(`"${key}" is an embedded field, which can't autoincrement`)
-    : [key, { ...props, key, name: key } as Column]),
+  Object.entries(shape).map(([key, { props }]) => {
+    if (props.autoIncrement) raise(`"${key}" is an embedded field, which can't autoincrement`);
+    if (props.generated) raise(`"${key}" is an embedded field, which can't be generated`);
+    return [key, { ...props, key, name: key } as Column];
+  }),
 );
 
-type OmitOnInsert = { autoIncrement: true };
+type OmitOnInsert = { autoIncrement: true } | { generated: () => unknown };
 type OptionalOnInsert = { default: unknown } | { nullable: true };
-type OmitOnUpdate = { autoIncrement: true } | { primaryKey: true };
+type OmitOnUpdate = { autoIncrement: true } | { generated: () => unknown } | { primaryKey: true };
 
 type InferForSelect<C extends Columns> = Expand<{
   [K in keyof C]: C[K]['output'];

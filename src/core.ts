@@ -251,14 +251,23 @@ const defineTable = <N extends string, S extends Shape>(name: N, shape: S & NoIn
   return tableOf(name, name, columns) as unknown as DefinedTable<N, N, ColumnsOfShape<S>>;
 };
 
-// the columns an insert takes values for: all but those that autoincrement
+// the columns an insert writes: all but those that autoincrement
 const insertableOf = (cols: Column[]) => cols.filter(col => !col.autoIncrement);
+
+// the columns an insert takes values for: all it writes but the generated ones
+const givenOf = (cols: Column[]) => insertableOf(cols).filter(col => !col.generated);
 
 const byKey = (cols: Column[]) => Object.fromEntries(cols.map(col => [col.key, col]));
 
+// the values of a row's generated columns, validated like given ones
+const generate = (cols: Column[]) => {
+  const generated = cols.filter(col => col.generated);
+  return validate(byKey(generated), Object.fromEntries(generated.map(col => [col.key, col.generated!()])));
+};
+
 // validates a row to be inserted into the table, filling in its defaults
 const parse = <T extends Table>(table: T, input: unknown) =>
-  validate(byKey(insertableOf(columnsOf(assertWhole(table, '"parse"')))), input) as Infer<T, 'insert'>;
+  validate(byKey(givenOf(columnsOf(assertWhole(table, '"parse"')))), input) as Infer<T, 'insert'>;
 
 // ─── adapter contract ────────────────────────────────────────────────────────
 
@@ -945,7 +954,7 @@ type Changes<C extends Columns> = {
 type Assignment = { col: Column; op: 'set' | 'inc' | 'replace'; value?: unknown };
 
 const parseChanges = (table: Table, { set = {}, inc = {}, replace = [] }: { set?: Row; inc?: Row; replace?: string[] }) => {
-  const updatable = byKey(columnsOf(table).filter(col => !col.autoIncrement && !col.primaryKey));
+  const updatable = byKey(columnsOf(table).filter(col => !col.autoIncrement && !col.generated && !col.primaryKey));
   const updatableColumn = (key: string) => updatable[key] ?? raise(`"${key}" isn't an updatable column of "${table[NAME]}"`);
 
   const sets = validate(updatable, set, { partial: true });
@@ -1005,7 +1014,7 @@ class InsertBuilder<T extends Table> {
 
     const { table } = this;
     const cols = insertableOf(columnsOf(table));
-    const rows = this.rows.map(row => validate(byKey(cols), row));
+    const rows = this.rows.map(row => ({ ...validate(byKey(givenOf(cols)), row), ...generate(cols) }));
 
     const b = new SqlBuilder(db.dialect)
       .push('INSERT INTO ', quote(table[NAME]), ' (', cols.map(col => quote(col.name)).join(', '), ') VALUES ');
