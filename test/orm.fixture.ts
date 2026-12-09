@@ -1,11 +1,12 @@
-import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { type IDatabase, defineDatabase, t, table } from '../src/index.js';
+import { client as betterSqlite3 } from '../src/drivers/better-sqlite3.js';
+import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { client as bunPostgres } from '../src/drivers/bun-postgres.js';
 import { client as bunSqlite } from '../src/drivers/bun-sqlite.js';
-import { client as pg } from '../src/drivers/pg.js';
 import { dialect as postgres } from '../src/dialects/postgres.js';
-import { afterAll, beforeEach, describe } from 'bun:test';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
+import { afterAll, beforeEach, describe } from 'bun:test';
+import { client as pg } from '../src/drivers/pg.js';
 import { randomUUIDv7 } from 'node:crypto';
 import { SQL } from 'bun';
 
@@ -154,6 +155,7 @@ type Engine = {
 const schema = { users, tasks, samples };
 
 const onSqlite = defineDatabase({ dialect: sqlite, client: bunSqlite, schema });
+const onBetterSqlite3 = defineDatabase({ dialect: sqlite, client: betterSqlite3, schema });
 const onPostgres = defineDatabase({ dialect: postgres, client: bunPostgres, schema });
 const onPg = defineDatabase({ dialect: postgres, client: pg, schema });
 
@@ -163,6 +165,12 @@ const engines: Engine[] = [
     driver: 'sqlite',
     database: onSqlite,
     connect: (loggers) => onSqlite.connectDatabase(':memory:', { loggers }),
+  },
+  {
+    name: 'sqlite',
+    driver: 'better-sqlite3',
+    database: onBetterSqlite3,
+    connect: (loggers) => onBetterSqlite3.connectDatabase(':memory:', { loggers }),
   },
   {
     name: 'postgres',

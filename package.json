@@ -31,6 +31,16 @@
         "default": "./dist/cjs/index.js"
       }
     },
+    "./drivers/better-sqlite3": {
+      "import": {
+        "types": "./dist/esm/drivers/better-sqlite3.d.ts",
+        "default": "./dist/esm/drivers/better-sqlite3.js"
+      },
+      "require": {
+        "types": "./dist/cjs/drivers/better-sqlite3.d.ts",
+        "default": "./dist/cjs/drivers/better-sqlite3.js"
+      }
+    },
     "./drivers/bun-postgres": {
       "import": {
         "types": "./dist/esm/drivers/bun-postgres.d.ts",
@@ -91,21 +101,22 @@
     "typecheck": "bun check && tsc --noEmit"
   },
   "dependencies": {
-    "@reasonable-stack/logger": "^0.2.1",
     "@reasonable-stack/types": "^0.5.1"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/bun": "latest",
     "@types/pg": "^8.23.1",
+    "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1"
   },
   "peerDependencies": {
+    "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1",
     "typescript": ">=6.0.0"
   },
   "peerDependenciesMeta": {
-    "pg": {
-      "optional": true
-    }
+    "better-sqlite3": { "optional": true },
+    "pg": { "optional": true }
   }
 }
