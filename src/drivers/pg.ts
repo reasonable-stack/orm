@@ -27,13 +27,14 @@ const DATE_OID = 1082;
 // than with `types.setTypeParser`, which would change it for everyone using pg
 const typeParsers = {
   getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
-    oid === DATE_OID && format !== 'binary' ? u.self<string>
-                                             : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser,
+      oid === DATE_OID && format !== 'binary' ? u.self<string>
+    : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser,
 };
 
 // statements without params can be many, and each gets a result
 const rowsOf = (result: QueryResult | QueryResult[]): Row[] =>
-  Array.isArray(result) ? result.at(-1)?.rows ?? [] : result.rows;
+    Array.isArray(result) ? result.at(-1)?.rows ?? []
+  : result.rows;
 
 // a transaction keeps a client of the pool to itself, and nested ones are
 // savepoints of the outer one
