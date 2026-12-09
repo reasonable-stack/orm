@@ -101,7 +101,7 @@
     "typecheck": "bun check && tsc --noEmit"
   },
   "dependencies": {
-    "@reasonable-stack/types": "^0.5.1"
+    "@reasonable-stack/types": "^0.5.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

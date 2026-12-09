@@ -6,6 +6,9 @@ import { u } from '../utils.js';
 const round = (obj: Decimal, scale: number | undefined) => scale === undefined ? obj
                                                          : obj.round(scale);
 
+// timestamps are kept as epoch milliseconds
+const epochOf = (value: DateTime): number => value.epoch;
+
 // integers are read as bigints (see `exec`), so those that aren't BIGINT go
 // back to being numbers, and blobs are read as buffers
 const codecs: Client['codecs'] = {
@@ -19,7 +22,7 @@ const codecs: Client['codecs'] = {
   JSON:      { encode: JSON.stringify,     decode: (value: string) => JSON.parse(value)                                              },
   STRING:    { encode: u.self<string>,     decode: u.self<string>                                                                    },
   TEXT:      { encode: u.self<string>,     decode: u.self<string>                                                                    },
-  TIMESTAMP: { encode: u.stringify,        decode: u.into(DateTime)                                                                  },
+  TIMESTAMP: { encode: epochOf,            decode: (value: number | bigint) => DateTime.from(Number(value))                          },
   UUID:      { encode: u.self<string>,     decode: u.self<string>                                                                    },
 };
 
