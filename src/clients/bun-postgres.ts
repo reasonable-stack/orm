@@ -1,6 +1,6 @@
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import type { Client, Connection, Row } from '../database.js';
-import { type TransactionSQL, SQL } from 'bun';
+import type { SQL, TransactionSQL } from 'bun';
 import { u } from '../utils.js';
 
 // Bun.SQL reads BIGINT and NUMERIC as strings, which keeps them exact, and
@@ -29,11 +29,10 @@ const connection = (sql: SQL, transacting = false): Connection => ({
 
     return await (transacting ? (sql as TransactionSQL).savepoint(callback) : sql.begin(callback)) as T;
   },
-  close: () => sql.close(),
 });
 
-export const client: Client = {
+export const client: Client<SQL> = {
   placeholder: '$',
   codecs,
-  connect: async (url) => connection(new SQL(url)),
+  harness: (sql) => connection(sql),
 };

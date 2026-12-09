@@ -61,17 +61,17 @@ export type Connection = {
   exec: (sql: string, params: unknown[]) => Promise<Row[]>,
   script: (sql: string) => Promise<void>,
   transaction: <T>(fn: (tx: Connection) => Promise<T>) => Promise<T>,
-  close: () => Promise<void>,
 };
 
 /**
- * Everything that depends on the driver.
+ * Everything that depends on the driver, whose connections are `H`.
  */
-export type Client = {
+export type Client<H = any> = {
   /** What goes before a parameter's number, e.g. `$` for `$1`. */
   placeholder: string,
   codecs: Record<Primitive, Codec>,
-  connect: (url: string) => Promise<Connection>,
+  /** Readies a connection for the ORM, which whoever made it still owns, and closes. */
+  harness: (handle: H) => Connection,
 };
 
 export type ILogger = {
@@ -87,10 +87,9 @@ export interface IDatabase {
   /** Runs any number of statements. */
   script(sql: string): Promise<void>;
   transaction<T>(fn: (tx: IDatabase) => Promise<T>): Promise<T>;
-  close(): Promise<void>;
 }
 
-type Definition = { dialect: Dialect, client: Client, schema: Schema, migrations?: Migrations };
+type Definition<H, S extends Schema> = { dialect: Dialect, client: Client<H>, schema: S, migrations?: Migrations };
 
 class Database implements IDatabase {
   constructor(readonly dialect: Dialect,
@@ -120,15 +119,15 @@ class Database implements IDatabase {
   transaction<T>(fn: (tx: IDatabase) => Promise<T>): Promise<T> {
     return this.connection.transaction(tx => fn(new Database(this.dialect, this.client, this.loggers, tx)));
   }
-
-  close(): Promise<void> {
-    return this.connection.close();
-  }
 }
 
-export const defineDatabase = ({ dialect, client, schema, migrations }: Definition) => ({
-  connectDatabase: async (url: string, { loggers = [] }: { loggers?: ILogger[] } = { }): Promise<IDatabase> =>
-    new Database(dialect, client, loggers, await client.connect(url)),
+export const setup = <H, S extends Schema>({ dialect, client, schema, migrations }: Definition<H, S>) => ({
+  /** Readies a connection of the client's for the ORM, e.g. a `Pool` of pg. It's still yours to close. */
+  harness: (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): IDatabase =>
+    new Database(dialect, client, loggers, client.harness(handle)),
+
+  /** The tables of the schema, under the keys they were given. */
+  s: schema,
 
   /** The statements that create all tables and indexes of the schema, to be run one by one. */
   genSchemaDDL: (): string[] => genSchemaDDL(dialect, schema),

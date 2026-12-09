@@ -1,15 +1,15 @@
-import { type Dialect, type IDatabase, defineDatabase, from, into, t, table } from '../src/orm.js';
+import { type Dialect, type IDatabase, from, into, setup, t, table } from '../src/orm.js';
 import { dialect as postgres } from '../src/dialects/postgres.js';
 import { type Decimal, z } from '@reasonable-stack/types';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { suite, tasks, users } from './orm.fixture.js';
 import { describe, expect, test } from 'bun:test';
-import { client } from '../src/drivers/bun-sqlite.js';
+import { client } from '../src/clients/bun-sqlite.js';
 import { defineType } from '../src/column.js';
 
-type Schema = Parameters<typeof defineDatabase>[0]['schema'];
+type Schema = Parameters<typeof setup>[0]['schema'];
 
-const ddl = (dialect: Dialect, schema: Schema) => defineDatabase({ dialect, client, schema }).genSchemaDDL();
+const ddl = (dialect: Dialect, schema: Schema) => setup({ dialect, client, schema }).genSchemaDDL();
 
 const anything = { columns: ['n'] };
 

@@ -1,6 +1,6 @@
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import type { Client, Connection, Row } from '../database.js';
-import { type SQLQueryBindings, Database } from 'bun:sqlite';
+import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { u } from '../utils.js';
 
 const round = (obj: Decimal, scale: number | undefined) => scale === undefined ? obj
@@ -38,8 +38,6 @@ const connection = (db: Database): Connection => {
   // it's an error to run nothing but comments, so there's always something
   const script: Connection['script'] = async (sql) => { db.run(`${sql}\n;SELECT 1`); };
 
-  const close = async () => db.close();
-
   const run = async <T>(fn: (tx: Connection) => Promise<T>, depth: number): Promise<T> => {
     const [begin, commit, rollback] = depth === 0
       // others wait for their turn before they read what's about to change
@@ -49,7 +47,7 @@ const connection = (db: Database): Connection => {
     db.run(begin!);
 
     try {
-      const result = await fn({ exec, script, close, transaction: inner => run(inner, depth + 1) });
+      const result = await fn({ exec, script, transaction: inner => run(inner, depth + 1) });
       db.run(commit!);
 
       return result;
@@ -66,24 +64,37 @@ const connection = (db: Database): Connection => {
     return result;
   };
 
-  return { exec, script, transaction, close };
+  return { exec, script, transaction };
 };
 
-const connect = async (filename: string): Promise<Connection> => {
-  const db = new Database(filename);
+// one per database, so that all who harness it take turns at transactions
+const harnessed = new WeakMap<Database, Connection>();
 
-  // milliseconds to wait for other processes
-  db.run('PRAGMA busy_timeout = 5000');
+const harness = (db: Database): Connection => {
+  const found = harnessed.get(db);
+  if (found) return found;
+
+  // milliseconds to wait for other processes, unless it's been told otherwise
+  const { timeout } = db.query('PRAGMA busy_timeout').get() as { timeout: number };
+  if (timeout === 0) db.run('PRAGMA busy_timeout = 5000');
+
+  // readers don't wait for writers, nor writers for readers, unless it's been
+  // told otherwise. It's kept in the database's file, for all who open it
+  const { journal_mode } = db.query('PRAGMA journal_mode').get() as { journal_mode: string };
+  if (journal_mode === 'delete') db.run('PRAGMA journal_mode = WAL');
 
   // sqlite has neither
   db.function('base64', { deterministic: true }, (value: Uint8Array | null) => value && Buffer.from(value).toString('base64'));
   db.function('unbase64', { deterministic: true }, (value: string | null) => value === null ? null : Buffer.from(value, 'base64'));
 
-  return connection(db);
+  const harnessing = connection(db);
+  harnessed.set(db, harnessing);
+
+  return harnessing;
 };
 
-export const client: Client = {
+export const client: Client<Database> = {
   placeholder: '?',
   codecs,
-  connect,
+  harness,
 };

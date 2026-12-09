@@ -31,44 +31,44 @@
         "default": "./dist/cjs/index.js"
       }
     },
-    "./drivers/better-sqlite3": {
+    "./clients/better-sqlite3": {
       "import": {
-        "types": "./dist/esm/drivers/better-sqlite3.d.ts",
-        "default": "./dist/esm/drivers/better-sqlite3.js"
+        "types": "./dist/esm/clients/better-sqlite3.d.ts",
+        "default": "./dist/esm/clients/better-sqlite3.js"
       },
       "require": {
-        "types": "./dist/cjs/drivers/better-sqlite3.d.ts",
-        "default": "./dist/cjs/drivers/better-sqlite3.js"
+        "types": "./dist/cjs/clients/better-sqlite3.d.ts",
+        "default": "./dist/cjs/clients/better-sqlite3.js"
       }
     },
-    "./drivers/bun-postgres": {
+    "./clients/bun-postgres": {
       "import": {
-        "types": "./dist/esm/drivers/bun-postgres.d.ts",
-        "default": "./dist/esm/drivers/bun-postgres.js"
+        "types": "./dist/esm/clients/bun-postgres.d.ts",
+        "default": "./dist/esm/clients/bun-postgres.js"
       },
       "require": {
-        "types": "./dist/cjs/drivers/bun-postgres.d.ts",
-        "default": "./dist/cjs/drivers/bun-postgres.js"
+        "types": "./dist/cjs/clients/bun-postgres.d.ts",
+        "default": "./dist/cjs/clients/bun-postgres.js"
       }
     },
-    "./drivers/bun-sqlite": {
+    "./clients/bun-sqlite": {
       "import": {
-        "types": "./dist/esm/drivers/bun-sqlite.d.ts",
-        "default": "./dist/esm/drivers/bun-sqlite.js"
+        "types": "./dist/esm/clients/bun-sqlite.d.ts",
+        "default": "./dist/esm/clients/bun-sqlite.js"
       },
       "require": {
-        "types": "./dist/cjs/drivers/bun-sqlite.d.ts",
-        "default": "./dist/cjs/drivers/bun-sqlite.js"
+        "types": "./dist/cjs/clients/bun-sqlite.d.ts",
+        "default": "./dist/cjs/clients/bun-sqlite.js"
       }
     },
-    "./drivers/pg": {
+    "./clients/pg": {
       "import": {
-        "types": "./dist/esm/drivers/pg.d.ts",
-        "default": "./dist/esm/drivers/pg.js"
+        "types": "./dist/esm/clients/pg.d.ts",
+        "default": "./dist/esm/clients/pg.js"
       },
       "require": {
-        "types": "./dist/cjs/drivers/pg.d.ts",
-        "default": "./dist/cjs/drivers/pg.js"
+        "types": "./dist/cjs/clients/pg.d.ts",
+        "default": "./dist/cjs/clients/pg.js"
       }
     },
     "./dialects/postgres": {

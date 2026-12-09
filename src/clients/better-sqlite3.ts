@@ -1,6 +1,6 @@
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import type { Client, Connection, Row } from '../database.js';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { u } from '../utils.js';
 
 const round = (obj: Decimal, scale: number | undefined) => scale === undefined ? obj
@@ -49,8 +49,6 @@ const connection = (db: Database.Database): Connection => {
 
   const script: Connection['script'] = async (sql) => { db.exec(sql); };
 
-  const close = async () => { db.close(); };
-
   const run = async <T>(fn: (tx: Connection) => Promise<T>, depth: number): Promise<T> => {
     const [begin, commit, rollback] = depth === 0
       // others wait for their turn before they read what's about to change
@@ -60,7 +58,7 @@ const connection = (db: Database.Database): Connection => {
     db.exec(begin!);
 
     try {
-      const result = await fn({ exec, script, close, transaction: inner => run(inner, depth + 1) });
+      const result = await fn({ exec, script, transaction: inner => run(inner, depth + 1) });
       db.exec(commit!);
 
       return result;
@@ -77,22 +75,35 @@ const connection = (db: Database.Database): Connection => {
     return result;
   };
 
-  return { exec, script, transaction, close };
+  return { exec, script, transaction };
 };
 
-const connect = async (filename: string): Promise<Connection> => {
-  // milliseconds to wait for other processes
-  const db = new Database(filename, { timeout: 5000 });
+// one per database, so that all who harness it take turns at transactions
+const harnessed = new WeakMap<Database.Database, Connection>();
+
+const harness = (db: Database.Database): Connection => {
+  const found = harnessed.get(db);
+  if (found) return found;
+
+  // milliseconds to wait for other processes, unless it's been told otherwise
+  if (db.pragma('busy_timeout', { simple: true }) === 0) db.pragma('busy_timeout = 5000');
+
+  // readers don't wait for writers, nor writers for readers, unless it's been
+  // told otherwise. It's kept in the database's file, for all who open it
+  if (db.pragma('journal_mode', { simple: true }) === 'delete') db.pragma('journal_mode = WAL');
 
   // sqlite has neither
   db.function('base64', { deterministic: true }, (value: unknown) => value === null ? null : Buffer.from(value as Uint8Array).toString('base64'));
   db.function('unbase64', { deterministic: true }, (value: unknown) => value === null ? null : Buffer.from(value as string, 'base64'));
 
-  return connection(db);
+  const harnessing = connection(db);
+  harnessed.set(db, harnessing);
+
+  return harnessing;
 };
 
-export const client: Client = {
+export const client: Client<Database.Database> = {
   placeholder: '?',
   codecs,
-  connect,
+  harness,
 };

@@ -1,4 +1,4 @@
-import { type PoolClient, type QueryResult, Pool, types } from 'pg';
+import { type Pool, type PoolClient, type QueryResult, types } from 'pg';
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import type { Client, Connection, Row } from '../database.js';
 import { u } from '../utils.js';
@@ -23,8 +23,8 @@ const codecs: Client['codecs'] = {
 const DATE_OID = 1082;
 
 // pg reads DATE as a native date at local midnight, which is the day before in
-// timezones ahead of UTC, so it's kept as written. It's set per pool rather
-// than with `types.setTypeParser`, which would change it for everyone using pg
+// timezones ahead of UTC, so it's kept as written. It's set per query rather
+// than on the pool, which others may be using too
 const typeParsers = {
   getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
       oid === DATE_OID && format !== 'binary' ? u.self<string>
@@ -36,11 +36,14 @@ const rowsOf = (result: QueryResult | QueryResult[]): Row[] =>
     Array.isArray(result) ? result.at(-1)?.rows ?? []
   : result.rows;
 
+const query = async (target: Pool | PoolClient, text: string, values?: unknown[]): Promise<Row[]> =>
+  rowsOf(await target.query({ text, values, types: typeParsers }));
+
 // a transaction keeps a client of the pool to itself, and nested ones are
 // savepoints of the outer one
 const transaction = (client: PoolClient, depth: number): Connection => ({
-  exec: async (sql, params) => rowsOf(await client.query(sql, params)),
-  script: async (sql) => { await client.query(sql); },
+  exec: (sql, params) => query(client, sql, params),
+  script: async (sql) => { await query(client, sql); },
   transaction: async (fn) => {
     const name = `sp_${depth}`;
     await client.query(`SAVEPOINT ${name}`);
@@ -55,13 +58,11 @@ const transaction = (client: PoolClient, depth: number): Connection => ({
       throw error;
     }
   },
-  // the pool is closed by whoever opened it
-  close: async () => { },
 });
 
 const connection = (pool: Pool): Connection => ({
-  exec: async (sql, params) => rowsOf(await pool.query(sql, params)),
-  script: async (sql) => { await pool.query(sql); },
+  exec: (sql, params) => query(pool, sql, params),
+  script: async (sql) => { await query(pool, sql); },
   transaction: async (fn) => {
     const client = await pool.connect();
     let broken: Error | undefined;
@@ -83,21 +84,18 @@ const connection = (pool: Pool): Connection => ({
       client.release(broken);
     }
   },
-  close: () => pool.end(),
 });
 
-const connect = async (url: string): Promise<Connection> => {
-  const pool = new Pool({ connectionString: url, types: typeParsers });
-
+const harness = (pool: Pool): Connection => {
   // idle clients that lose their connection are dropped by the pool, which
   // would otherwise crash the process for having no one to tell
-  pool.on('error', () => { });
+  if (pool.listenerCount('error') === 0) pool.on('error', () => { });
 
   return connection(pool);
 };
 
-export const client: Client = {
+export const client: Client<Pool> = {
   placeholder: '$',
   codecs,
-  connect,
+  harness,
 };

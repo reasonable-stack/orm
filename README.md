@@ -6,9 +6,10 @@ It's a type-safe query builder for PostgreSQL and SQLite, on Bun or Node, that
 writes its own migrations.
 
 ```ts
-import { defineDatabase, from, into, t, table } from '@reasonable-stack/orm';
+import { from, into, setup, t, table } from '@reasonable-stack/orm';
 import { dialect } from '@reasonable-stack/orm/dialects/postgres';
-import { client } from '@reasonable-stack/orm/drivers/pg';
+import { client } from '@reasonable-stack/orm/clients/pg';
+import { Pool } from 'pg';
 
 const users = table('users', {
   id:        t('id').uuidv7().primaryKey().generated({ on: 'insert' }),
@@ -17,8 +18,8 @@ const users = table('users', {
   createdAt: t('created_at').timestamp().generated({ on: 'insert' }),
 });
 
-const { connectDatabase } = defineDatabase({ dialect, client, schema: { users } });
-const db = await connectDatabase('postgres://localhost:5432/app');
+const { harness } = setup({ dialect, client, schema: { users } });
+const db = harness(new Pool({ connectionString: 'postgres://localhost:5432/app' }));
 
 await into(users)
   .values({ name: 'Jane Foster', email: 'jane@example.com' })
@@ -69,15 +70,15 @@ const jane = await from(users)
 bun add @reasonable-stack/orm
 ```
 
-Then pick a driver for your database and runtime. Those that aren't built into
-Bun need their own package:
+Then pick a client for your database and runtime, which is what talks to the
+database's driver. Drivers that aren't built into Bun need their own package:
 
-| database   | driver                                         | runs on   | needs                    |
-| :--------- | :--------------------------------------------- | :-------- | :----------------------- |
-| PostgreSQL | `@reasonable-stack/orm/drivers/bun-postgres`   | Bun       |                          |
-| PostgreSQL | `@reasonable-stack/orm/drivers/pg`             | Node, Bun | `bun add pg`             |
-| SQLite     | `@reasonable-stack/orm/drivers/bun-sqlite`     | Bun       |                          |
-| SQLite     | `@reasonable-stack/orm/drivers/better-sqlite3` | Node, Bun | `bun add better-sqlite3` |
+| database   | client                                         | harnesses                      | runs on   | needs                    |
+| :--------- | :--------------------------------------------- | :----------------------------- | :-------- | :----------------------- |
+| PostgreSQL | `@reasonable-stack/orm/clients/bun-postgres`   | `SQL` of `bun`                 | Bun       |                          |
+| PostgreSQL | `@reasonable-stack/orm/clients/pg`             | `Pool` of `pg`                 | Node, Bun | `bun add pg`             |
+| SQLite     | `@reasonable-stack/orm/clients/bun-sqlite`     | `Database` of `bun:sqlite`     | Bun       |                          |
+| SQLite     | `@reasonable-stack/orm/clients/better-sqlite3` | `Database` of `better-sqlite3` | Node, Bun | `bun add better-sqlite3` |
 
 Requires Bun 1.4.4 or later, or Node 22 or later, and TypeScript 6.0 or later
 for the types. Timestamps are read as `DateTime`s, dates as `Date`s and
@@ -88,36 +89,65 @@ which is installed along with it.
 
 ## Connecting
 
-A database is defined once, with the SQL dialect it speaks, the driver that
+A database is set up once, with the SQL dialect it speaks, the client that
 talks to it, and the tables it has:
 
 ```ts
-import { defineDatabase } from '@reasonable-stack/orm';
+import { setup } from '@reasonable-stack/orm';
 import { dialect } from '@reasonable-stack/orm/dialects/postgres';
-import { client } from '@reasonable-stack/orm/drivers/pg';
+import { client } from '@reasonable-stack/orm/clients/pg';
 
-export const { connectDatabase, genSchemaDDL, snapshot, migrate } = defineDatabase({
+export const { harness, snapshot, migrate, s } = setup({
   dialect,
   client,
   schema: { users, tasks },
   migrations: { dir: new URL('../db/', import.meta.url) }, // see Migrations
 });
-
-const db = await connectDatabase(process.env.DATABASE_URL!);
-
-await db.close();
 ```
 
-PostgreSQL drivers take a connection URL, and SQLite drivers a file name, or
-`':memory:'`:
+`harness()` readies a connection of the driver's for the ORM, and returns the
+database that queries take. You make the connection, so you can share it with
+other libraries, and it's still yours to close:
 
 ```ts
+import { Pool } from 'pg';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const db = harness(pool);
+
+const schools = await from(s.schools).all(db);
+betterAuth({ database: pool });
+
+await pool.end();
+```
+
+`s` is the `schema` you gave `setup()`, so that every table can be imported from
+one place, and `from(s.schools)` leaves the name `schools` free for its rows.
+
+Readying a connection changes it, for the ORM to work as it should:
+
+- SQLite has no `base64()` nor `unbase64()` functions, so they're added to it.
+- SQLite waits 5 seconds for other processes to let go of the database, unless
+  it's been told how long to wait already (`PRAGMA busy_timeout`).
+- SQLite writes ahead to a log, so that readers don't wait for writers, nor
+  writers for readers, unless it's been told to journal otherwise
+  (`PRAGMA journal_mode`). It's kept in the database's file, for every process
+  that opens it, and in-memory databases have no such thing.
+- A `pg` pool would crash the process when an idle connection is lost, unless
+  something handles its `'error'` events, so errors are handled when nothing
+  else does.
+
+SQLite has a single connection, so whatever else uses it while an ORM
+transaction is open is part of that transaction.
+
+```ts
+import { Database } from 'bun:sqlite';
 import { dialect } from '@reasonable-stack/orm/dialects/sqlite';
-import { client } from '@reasonable-stack/orm/drivers/bun-sqlite';
+import { client } from '@reasonable-stack/orm/clients/bun-sqlite';
 
-const { connectDatabase } = defineDatabase({ dialect, client, schema: { users, tasks } });
+const { harness } = setup({ dialect, client, schema: { users, tasks } });
 
-const db = await connectDatabase('./app.sqlite');
+const db = harness(new Database('./app.sqlite'));
 ```
 
 Loggers are told of every statement, and of every error, but never of the
@@ -125,7 +155,7 @@ values that go with a statement. A logger is anything with `debug(sql)` and
 `error(error)` methods, such as `console`:
 
 ```ts
-const db = await connectDatabase(process.env.DATABASE_URL!, { loggers: [console] });
+const db = harness(pool, { loggers: [console] });
 ```
 
 
@@ -659,17 +689,18 @@ throws, which `transaction()` throws again. Everything that's part of it takes
 `tx`, rather than `db`. Transactions inside of others are savepoints: when one
 throws, only what it did is undone, as long as the error is caught.
 
-SQLite has a single connection, so its transactions take turns.
+SQLite has a single connection, so its transactions take turns, even between
+databases that harness the same connection.
 
 
 ## Migrations
 
 Migrations are written for you, out of what changed in the schema since the
-last ones, as plain SQL files. Once `defineDatabase()` is given a directory to
-keep them in:
+last ones, as plain SQL files. Once `setup()` is given a directory to keep them
+in:
 
 ```ts
-const { snapshot, migrate } = defineDatabase({
+const { snapshot, migrate } = setup({
   dialect,
   client,
   schema: { users, tasks },
@@ -715,9 +746,6 @@ Changes that would lose data are refused:
 - Changing a column's type fails, rather than changes values that don't fit.
 
 SQLite can't alter columns, so its tables are rebuilt and copied over instead.
-
-`genSchemaDDL()` is the statements that create the whole schema from scratch,
-such as for tests.
 
 
 ## Raw SQL

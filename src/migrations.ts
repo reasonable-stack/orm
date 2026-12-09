@@ -25,7 +25,7 @@ type Context = { dialect: Dialect, client: Client, schema: Schema, migrations: M
 const SNAPSHOT = 'schema.json';
 const MIGRATIONS = 'migrations';
 
-const assertMigrations = (migrations: Migrations | undefined): Migrations => migrations ?? u.raise('This database has no `migrations`, see `defineDatabase`');
+const assertMigrations = (migrations: Migrations | undefined): Migrations => migrations ?? u.raise('This database has no `migrations`, see `setup`');
 
 const pathsIn = (dir: URL) => ({
   snapshotFile: join(fileURLToPath(dir), SNAPSHOT),
