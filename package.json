@@ -31,34 +31,44 @@
         "default": "./dist/cjs/index.js"
       }
     },
-    "./bun-sqlite": {
+    "./drivers/bun-postgres": {
       "import": {
-        "types": "./dist/esm/bun-sqlite.d.ts",
-        "default": "./dist/esm/bun-sqlite.js"
+        "types": "./dist/esm/drivers/bun-postgres.d.ts",
+        "default": "./dist/esm/drivers/bun-postgres.js"
       },
       "require": {
-        "types": "./dist/cjs/bun-sqlite.d.ts",
-        "default": "./dist/cjs/bun-sqlite.js"
+        "types": "./dist/cjs/drivers/bun-postgres.d.ts",
+        "default": "./dist/cjs/drivers/bun-postgres.js"
       }
     },
-    "./bun-postgres": {
+    "./drivers/bun-sqlite": {
       "import": {
-        "types": "./dist/esm/bun-postgres.d.ts",
-        "default": "./dist/esm/bun-postgres.js"
+        "types": "./dist/esm/drivers/bun-sqlite.d.ts",
+        "default": "./dist/esm/drivers/bun-sqlite.js"
       },
       "require": {
-        "types": "./dist/cjs/bun-postgres.d.ts",
-        "default": "./dist/cjs/bun-postgres.js"
+        "types": "./dist/cjs/drivers/bun-sqlite.d.ts",
+        "default": "./dist/cjs/drivers/bun-sqlite.js"
       }
     },
-    "./experimental-migrations": {
+    "./dialects/postgres": {
       "import": {
-        "types": "./dist/esm/experimental-migrations.d.ts",
-        "default": "./dist/esm/experimental-migrations.js"
+        "types": "./dist/esm/dialects/postgres.d.ts",
+        "default": "./dist/esm/dialects/postgres.js"
       },
       "require": {
-        "types": "./dist/cjs/experimental-migrations.d.ts",
-        "default": "./dist/cjs/experimental-migrations.js"
+        "types": "./dist/cjs/dialects/postgres.d.ts",
+        "default": "./dist/cjs/dialects/postgres.js"
+      }
+    },
+    "./dialects/sqlite": {
+      "import": {
+        "types": "./dist/esm/dialects/sqlite.d.ts",
+        "default": "./dist/esm/dialects/sqlite.js"
+      },
+      "require": {
+        "types": "./dist/cjs/dialects/sqlite.d.ts",
+        "default": "./dist/cjs/dialects/sqlite.js"
       }
     }
   },
@@ -66,9 +76,13 @@
     "build": "bun run build:cjs && bun run build:esm",
     "build:cjs": "bun run --bun tsc --project tsconfig-cjs.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json",
     "build:esm": "bun run --bun tsc --project tsconfig-esm.json",
-    "prepublishOnly": "bun run build",
+    "prepublishOnly": "bun check && tsc --noEmit && bun test && bun run build",
     "test": "bun test",
-    "typecheck": "bun check"
+    "typecheck": "bun check && tsc --noEmit"
+  },
+  "dependencies": {
+    "@reasonable-stack/logger": "^0.2.0",
+    "@reasonable-stack/types": "^0.5.1"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -76,8 +90,5 @@
   },
   "peerDependencies": {
     "typescript": ">=6.0.0"
-  },
-  "dependencies": {
-    "@reasonable-stack/types": "^0.3.0"
   }
 }

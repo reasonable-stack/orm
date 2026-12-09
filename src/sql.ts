@@ -1,0 +1,256 @@
+import { type Node, type Operand, type Ref, type Table, ALIAS, NAME, NODE, isOperand, isTable, presenceOf } from './expression.js';
+import { type ColumnDef, type Primitive, embed, unembed } from './column.js';
+import type { Client, IDatabase, Row } from './database.js';
+import { Decimal } from '@reasonable-stack/types';
+import { u } from './utils.js';
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+// VALUES                                                                     //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+export const encode = ({ codecs }: Client, col: ColumnDef, value: unknown): unknown => value === null || value === undefined
+  ? null
+  : codecs[col.primitive].encode(col.primitive === 'JSON' ? embed(col, value) : value);
+
+const decode = ({ codecs }: Client, col: ColumnDef, value: unknown): unknown => {
+  if (value === null || value === undefined) return null;
+
+  const decoded = codecs[col.primitive].decode(value, col.options);
+
+  return col.primitive === 'JSON' ? unembed(col, decoded) : decoded;
+};
+
+const leafOf = (ref: Ref): ColumnDef => ref.path.at(-1) ?? ref.col;
+
+// the column a node's values are like, if any
+const columnLike = (node: Node): ColumnDef | undefined => node.kind === 'ref'                        ? leafOf(node)
+                                                        : node.kind === 'call' && node.fn !== 'COUNT' ? columnLike(node.arg)
+                                                        :                                               undefined;
+
+// sums of no rows are 0
+const decodeSum = (col: ColumnDef | undefined, value: any): unknown => {
+  if (col?.primitive === 'BIGINT') return BigInt(value ?? 0);
+  if (col?.primitive !== 'DECIMAL') return Number(value ?? 0);
+
+  const sum = Decimal.from(value ?? 0);
+
+  return col.options.scale === undefined ? sum : sum.round(col.options.scale);
+};
+
+const decodeAvg = (col: ColumnDef | undefined, value: any): unknown => value === null || value === undefined ? null
+                                                                     : col?.primitive === 'DECIMAL'          ? Decimal.from(value)
+                                                                     :                                         Number(value);
+
+const decodeNode = (client: Client, node: Node, value: any): unknown => {
+  switch (node.kind) {
+    case 'ref':     return decode(client, leafOf(node), value);
+    case 'collect': return (client.codecs.JSON.decode(value, { }) as Row[]).map(row => decodeCollected(node.fields, row));
+    case 'call':
+      switch (node.fn) {
+        case 'COUNT': return Number(value);
+        case 'SUM':   return decodeSum(columnLike(node.arg), value);
+        case 'AVG':   return decodeAvg(columnLike(node.arg), value);
+        default:      return decode(client, columnLike(node.arg)!, value);
+      }
+    // conditions
+    default: return value === null || value === undefined ? null : client.codecs.BOOLEAN.decode(value, { });
+  }
+};
+
+const decodeCollected = (fields: [string, Ref][], row: Row): Row =>
+  Object.fromEntries(fields.map(([key, ref]) => [key, unembed(leafOf(ref), row[key])]));
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+// SQL                                                                        //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+export const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
+export const literal = (text: string): string => `'${text.replaceAll('\'', '\'\'')}'`;
+
+// placeholders there's nothing for are left as they are
+export const fill = (template: string, parts: Record<string, string>): string =>
+  template.replace(/\{(\w{1,})\}/g, (placeholder, name: string) => parts[name] ?? placeholder);
+
+// renders SQL, collecting its parameters along the way
+export class Sql {
+  constructor(private readonly db: IDatabase,
+              private readonly qualified = true,
+              private readonly params: unknown[] = []) { }
+
+  // more of the same statement, where columns are referred to by name alone
+  unqualified(): Sql {
+    return new Sql(this.db, false, this.params);
+  }
+
+  exec(statement: string): Promise<Row[]> {
+    return this.db.exec(statement, this.params);
+  }
+
+  table(table: Table): string {
+    return table[ALIAS] === table[NAME] ? quote(table[NAME]) : `${quote(table[NAME])} AS ${quote(table[ALIAS])}`;
+  }
+
+  // a value of the column's
+  value(col: ColumnDef, value: unknown): string {
+    return this.param(encode(this.db.client, col, value), col.primitive);
+  }
+
+  param(value: unknown, primitive?: Primitive): string {
+    this.params.push(value);
+    const param = `${this.db.client.placeholder}${this.params.length}`;
+
+    return fill(primitive && this.db.dialect.params[primitive] || '{value}', { value: param });
+  }
+
+  append(column: string, item: unknown): string {
+    const { JSON } = this.db.client.codecs;
+
+    return fill(this.db.dialect.append, { column, item: this.param(JSON.encode(item), 'JSON') });
+  }
+
+  all(nodes: Node[]): string {
+    return nodes.map(node => this.node(node)).join(' AND ');
+  }
+
+  node(node: Node): string {
+    switch (node.kind) {
+      case 'ref':     return this.ref(node);
+      case 'compare': return this.compare(node);
+      case 'logic':   return this.logic(node);
+      case 'call':    return this.call(node);
+      case 'collect': return this.collect(node);
+      case 'key':     return u.raise(`"${node.key}" is a key of the projection, which doesn't go here`);
+    }
+  }
+
+  private ref({ alias, col, path }: Ref): string {
+    const column = this.qualified ? `${quote(alias)}.${quote(col.name)}` : quote(col.name);
+    if (path.length === 0) return column;
+
+    const leaf = path.at(-1)!;
+    const parents = path.slice(0, -1).map(field => ` -> ${literal(field.name)}`).join('');
+    const value = `(${column}${parents} ${leaf.primitive === 'JSON' ? '->' : '->>'} ${literal(leaf.name)})`;
+
+    return fill(this.db.dialect.extract[leaf.primitive] ?? '{value}', { value });
+  }
+
+  private compare({ lhs, op, rhs }: Extract<Node, { kind: 'compare' }>): string {
+    const left = this.node(lhs);
+    const operator = this.db.dialect.operators[op] ?? op;
+    if (rhs.kind !== 'value') return `${left} ${operator} ${this.node(rhs)}`;
+
+    const col = columnLike(lhs);
+    const param = (value: unknown) => col ? this.value(col, value) : this.param(value);
+
+    switch (op) {
+      case 'IS':
+      case 'IS NOT':
+        return `${left} ${operator} ${String(rhs.value).toUpperCase()}`;
+      // an empty list isn't valid SQL, though there's still an answer to it
+      case 'IN':
+      case 'NOT IN':
+        return (rhs.value as unknown[]).length === 0
+          ? op === 'IN' ? 'FALSE' : 'TRUE'
+          : `${left} ${operator} (${(rhs.value as unknown[]).map(param).join(', ')})`;
+      case 'BETWEEN':
+      case 'NOT BETWEEN':
+        return `${left} ${operator} ${(rhs.value as unknown[]).map(param).join(' AND ')}`;
+      default:
+        return `${left} ${operator} ${param(rhs.value)}`;
+    }
+  }
+
+  private logic({ op, nodes }: Extract<Node, { kind: 'logic' }>): string {
+    if (nodes.length === 0) return op === 'AND' ? 'TRUE' : 'FALSE';
+
+    return `(${nodes.map(node => this.node(node)).join(` ${op} `)})`;
+  }
+
+  private call({ fn, arg, filter }: Extract<Node, { kind: 'call' }>): string {
+    const sql = `${fn}(${this.node(arg)})${filter ? ` FILTER (WHERE ${this.node(filter)})` : ''}`;
+
+    return fn === 'SUM' ? `COALESCE(${sql}, 0)` : sql;
+  }
+
+  private collect({ fields, filter }: Extract<Node, { kind: 'collect' }>): string {
+    const entries = fields.map(([key, ref]) => `${literal(key)}, ${this.embed(ref)}`).join(', ');
+
+    return fill(this.db.dialect.collect, { entries, filter: filter ? this.node(filter) : 'TRUE' });
+  }
+
+  private embed(ref: Ref): string {
+    return fill(this.db.dialect.embed[leafOf(ref).primitive] ?? '{value}', { value: this.ref(ref) });
+  }
+}
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+// SELECTIONS                                                                 //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+// a value, read as a column of its own
+export type Leaf = { kind: 'leaf', name: string, node: Node };
+
+// an object. One that's a table's row is null when the row isn't present
+type Branch = { kind: 'branch', children: [key: string, selection: Selection][], row: boolean, presence?: Leaf };
+
+export type Selection = Leaf | Branch;
+
+export type Selectable = Operand | Table | { [key: string]: Selectable };
+
+const join = (path: string, key: string): string => path === '' ? key : `${path}.${key}`;
+
+const select = (value: unknown, path: string): Selection => {
+  if (isOperand(value)) return { kind: 'leaf', name: path, node: value[NODE] };
+  if (typeof value !== 'object' || value === null) return u.raise(`"${path}" can't be selected, it isn't a column, an expression nor a table`);
+
+  const children = Object.entries(value).map(([key, child]): [string, Selection] => [key, select(child, join(path, key))]);
+  // the table at the root is what's queried, as opposed to part of it
+  const row = path !== '' && isTable(value);
+  const presence = row ? presenceOf(value) : undefined;
+
+  return { kind: 'branch', children, row, presence: presence && { kind: 'leaf', name: path, node: presence } };
+};
+
+export const selectionOf = (value: Selectable): Selection => {
+  const selection = isOperand(value) ? select(value, 'value') : select(value, '');
+  const names = leavesOf(selection).map(leaf => leaf.name);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+
+  return twice === undefined ? selection : u.raise(`"${twice}" is selected twice`);
+};
+
+export const leavesOf = (selection: Selection): Leaf[] => selection.kind === 'leaf' ? [selection] : [
+  ...selection.presence ? [selection.presence] : [],
+  ...selection.children.flatMap(([, child]) => leavesOf(child)),
+];
+
+export const renderLeaves = (sql: Sql, leaves: Leaf[]): string => leaves.length === 0
+  // an empty list isn't valid SQL, though there still are rows to it
+  ? '1'
+  : leaves.map(({ name, node }) => `${sql.node(node)} AS ${quote(name)}`).join(', ');
+
+export const read = (client: Client, selection: Selection, row: Row): unknown => {
+  if (selection.kind === 'leaf') return decodeNode(client, selection.node, row[selection.name]);
+
+  const { children, presence } = selection;
+  if (presence && !read(client, presence, row)) return null;
+  if (selection.row && !presence && leavesOf(selection).every(leaf => row[leaf.name] === null)) return null;
+
+  return Object.fromEntries(children.map(([key, child]) => [key, read(client, child, row)]));
+};
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+// RETURNING                                                                  //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+export type Returning = boolean | Selectable;
+
+export const execReturning = async (db: IDatabase, sql: Sql, statement: string, table: Table, returning: Returning): Promise<unknown> => {
+  if (returning === false) return void await sql.exec(statement);
+
+  const selection = selectionOf(returning === true ? table as unknown as Selectable : returning);
+  const rows = await sql.exec(`${statement} RETURNING ${renderLeaves(sql.unqualified(), leavesOf(selection))}`);
+
+  return rows.map(row => read(db.client, selection, row));
+};

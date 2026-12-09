@@ -5,7 +5,8 @@
     "": {
       "name": "@reasonable-stack/orm",
       "dependencies": {
-        "@reasonable-stack/types": "^0.3.0",
+        "@reasonable-stack/logger": "^0.2.0",
+        "@reasonable-stack/types": "^0.5.1",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -17,7 +18,9 @@
     },
   },
   "packages": {
-    "@reasonable-stack/types": ["@reasonable-stack/types@0.3.0", "", { "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-jGdWgBJ2OzwJiGSbZ4awF9d2Q7gCTi0MR7Om5mRT2ZgVV6Wek4vzvB9Rjyw+/aXX3R+P/kXoVdv55p6z8IOd3Q=="],
+    "@reasonable-stack/logger": ["@reasonable-stack/logger@0.2.0", "", { "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-pP+qJB3qd/wzs83FUoYyYlQp/8XvMT8jBLFkgBn4NQPaH0P9IFDNoFwOfho5jvrssFV+sYXMdEstTE322rq5Ww=="],
+
+    "@reasonable-stack/types": ["@reasonable-stack/types@0.5.1", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-0fNvf0Oxax5u4seKnIQ7UYA3d5aho0i4e5ppRrnoJMsYM+gpdyonj18ts3l+bpF/2hJOsvinUysgA0QP9N0YFA=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

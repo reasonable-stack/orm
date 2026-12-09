@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig-base.json",
-  "include": ["src/**/*"],
   "compilerOptions": {
     "module": "CommonJS",
-    "outDir": "dist/cjs"
-  }
+    "outDir": "dist/cjs",
+  },
 }
