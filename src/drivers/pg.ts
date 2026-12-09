@@ -1,0 +1,102 @@
+import { type PoolClient, type QueryResult, Pool, types } from 'pg';
+import { Date, DateTime, Decimal } from '@reasonable-stack/types';
+import type { Client, Connection, Row } from '../database.js';
+import { u } from '../utils.js';
+
+// pg reads BIGINT and NUMERIC as strings, which keeps them exact, and
+// TIMESTAMPTZ as native dates
+const codecs: Client['codecs'] = {
+  BIGINT:    { encode: u.self<bigint>,     decode: BigInt                                   },
+  BINARY:    { encode: u.self<Uint8Array>, decode: (value: Buffer) => new Uint8Array(value) },
+  BOOLEAN:   { encode: u.self<boolean>,    decode: u.self<boolean>                          },
+  DATE:      { encode: u.stringify,        decode: u.into(Date)                             },
+  DECIMAL:   { encode: u.stringify,        decode: u.into(Decimal)                          },
+  FLOAT:     { encode: u.self<number>,     decode: Number                                   },
+  INTEGER:   { encode: u.self<number>,     decode: Number                                   },
+  JSON:      { encode: JSON.stringify,     decode: u.self<any>                              },
+  STRING:    { encode: u.self<string>,     decode: u.self<string>                           },
+  TEXT:      { encode: u.self<string>,     decode: u.self<string>                           },
+  TIMESTAMP: { encode: u.stringify,        decode: u.into(DateTime)                         },
+  UUID:      { encode: u.self<string>,     decode: u.self<string>                           },
+};
+
+const DATE_OID = 1082;
+
+// pg reads DATE as a native date at local midnight, which is the day before in
+// timezones ahead of UTC, so it's kept as written. It's set per pool rather
+// than with `types.setTypeParser`, which would change it for everyone using pg
+const typeParsers = {
+  getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
+    oid === DATE_OID && format !== 'binary' ? u.self<string>
+                                             : types.getTypeParser(oid, format as 'text')) as typeof types.getTypeParser,
+};
+
+// statements without params can be many, and each gets a result
+const rowsOf = (result: QueryResult | QueryResult[]): Row[] =>
+  Array.isArray(result) ? result.at(-1)?.rows ?? [] : result.rows;
+
+// a transaction keeps a client of the pool to itself, and nested ones are
+// savepoints of the outer one
+const transaction = (client: PoolClient, depth: number): Connection => ({
+  exec: async (sql, params) => rowsOf(await client.query(sql, params)),
+  script: async (sql) => { await client.query(sql); },
+  transaction: async (fn) => {
+    const name = `sp_${depth}`;
+    await client.query(`SAVEPOINT ${name}`);
+
+    try {
+      const result = await fn(transaction(client, depth + 1));
+      await client.query(`RELEASE SAVEPOINT ${name}`);
+
+      return result;
+    } catch (error) {
+      await client.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      throw error;
+    }
+  },
+  // the pool is closed by whoever opened it
+  close: async () => { },
+});
+
+const connection = (pool: Pool): Connection => ({
+  exec: async (sql, params) => rowsOf(await pool.query(sql, params)),
+  script: async (sql) => { await pool.query(sql); },
+  transaction: async (fn) => {
+    const client = await pool.connect();
+    let broken: Error | undefined;
+
+    try {
+      await client.query('BEGIN');
+
+      try {
+        const result = await fn(transaction(client, 1));
+        await client.query('COMMIT');
+
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK').catch((cause: Error) => { broken = cause; });
+        throw error;
+      }
+    } finally {
+      // a client that couldn't roll back is dropped rather than reused
+      client.release(broken);
+    }
+  },
+  close: () => pool.end(),
+});
+
+const connect = async (url: string): Promise<Connection> => {
+  const pool = new Pool({ connectionString: url, types: typeParsers });
+
+  // idle clients that lose their connection are dropped by the pool, which
+  // would otherwise crash the process for having no one to tell
+  pool.on('error', () => { });
+
+  return connection(pool);
+};
+
+export const client: Client = {
+  placeholder: '$',
+  codecs,
+  connect,
+};

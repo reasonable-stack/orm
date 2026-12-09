@@ -51,6 +51,16 @@
         "default": "./dist/cjs/drivers/bun-sqlite.js"
       }
     },
+    "./drivers/pg": {
+      "import": {
+        "types": "./dist/esm/drivers/pg.d.ts",
+        "default": "./dist/esm/drivers/pg.js"
+      },
+      "require": {
+        "types": "./dist/cjs/drivers/pg.d.ts",
+        "default": "./dist/cjs/drivers/pg.js"
+      }
+    },
     "./dialects/postgres": {
       "import": {
         "types": "./dist/esm/dialects/postgres.d.ts",
@@ -81,14 +91,21 @@
     "typecheck": "bun check && tsc --noEmit"
   },
   "dependencies": {
-    "@reasonable-stack/logger": "^0.2.0",
+    "@reasonable-stack/logger": "^0.2.1",
     "@reasonable-stack/types": "^0.5.1"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "pg": "^8.23.1",
     "typescript": ">=6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
   }
 }

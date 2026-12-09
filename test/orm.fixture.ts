@@ -2,6 +2,7 @@ import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { type IDatabase, defineDatabase, t, table } from '../src/index.js';
 import { client as bunPostgres } from '../src/drivers/bun-postgres.js';
 import { client as bunSqlite } from '../src/drivers/bun-sqlite.js';
+import { client as pg } from '../src/drivers/pg.js';
 import { dialect as postgres } from '../src/dialects/postgres.js';
 import { afterAll, beforeEach, describe } from 'bun:test';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
@@ -145,6 +146,7 @@ type Logger = IDatabase['loggers'][number];
 
 type Engine = {
   name: 'postgres' | 'sqlite';
+  driver: string;
   database: ReturnType<typeof defineDatabase>;
   connect: (loggers: Logger[]) => Promise<IDatabase>;
 };
@@ -153,19 +155,31 @@ const schema = { users, tasks, samples };
 
 const onSqlite = defineDatabase({ dialect: sqlite, client: bunSqlite, schema });
 const onPostgres = defineDatabase({ dialect: postgres, client: bunPostgres, schema });
+const onPg = defineDatabase({ dialect: postgres, client: pg, schema });
 
 const engines: Engine[] = [
   {
     name: 'sqlite',
+    driver: 'sqlite',
     database: onSqlite,
     connect: (loggers) => onSqlite.connectDatabase(':memory:', { loggers }),
   },
   {
     name: 'postgres',
+    driver: 'postgres',
     database: onPostgres,
     connect: async (loggers) => {
       await createDatabase();
       return onPostgres.connectDatabase(`${SERVER}/${DATABASE}`, { loggers });
+    },
+  },
+  {
+    name: 'postgres',
+    driver: 'pg',
+    database: onPg,
+    connect: async (loggers) => {
+      await createDatabase();
+      return onPg.connectDatabase(`${SERVER}/${DATABASE}`, { loggers });
     },
   },
 ];
@@ -189,7 +203,7 @@ type Context = {
 // runs the suite once per database, emptied before each test
 export const suite = (name: string, fn: (ctx: Context) => void) => {
   for (const engine of engines) {
-    describe(`${name} [${engine.name}]`, () => {
+    describe(`${name} [${engine.driver}]`, () => {
       const ctx: Context = { db: undefined as never, engine: engine.name, sqls: [], errors: [] };
       const logger: Logger = { debug: (sql) => { ctx.sqls.push(sql); }, error: (error) => { ctx.errors.push(error); } };
 
