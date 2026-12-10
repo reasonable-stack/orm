@@ -4,7 +4,7 @@
   "description": "A reasonably good ORM for SQL databases.",
   "author": "Rafael Willians <me@rwillians.com>",
   "license": "MIT",
-  "keywords": ["bun", "maria", "mariadb", "mysql", "orm", "pg", "postgres", "sql", "sqlite", "sqlite3"],
+  "keywords": ["bun", "node", "orm", "pg", "postgres", "sql", "sqlite"],
   "publishConfig": {
     "access": "public"
   },
@@ -100,9 +100,6 @@
     "test": "bun test",
     "typecheck": "bun check && tsc --noEmit"
   },
-  "dependencies": {
-    "@reasonable-stack/types": "^0.5.2"
-  },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/bun": "latest",
@@ -111,6 +108,7 @@
     "pg": "^8.23.1"
   },
   "peerDependencies": {
+    "@reasonable-stack/types": "^1.0.0",
     "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1",
     "typescript": ">=6.0.0"

@@ -4,9 +4,6 @@
   "workspaces": {
     "": {
       "name": "@reasonable-stack/orm",
-      "dependencies": {
-        "@reasonable-stack/types": "^0.5.2",
-      },
       "devDependencies": {
         "@types/better-sqlite3": "^9.6.0",
         "@types/bun": "latest",
@@ -15,6 +12,7 @@
         "pg": "^8.23.1",
       },
       "peerDependencies": {
+        "@reasonable-stack/types": "^1.0.0",
         "better-sqlite3": "^13.2.0",
         "pg": "^8.23.1",
         "typescript": ">=6.0.0",
@@ -26,7 +24,7 @@
     },
   },
   "packages": {
-    "@reasonable-stack/types": ["@reasonable-stack/types@0.5.2", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-AitZJLi3YbRx8+mobdHpYD2bIisONiXuUoUHycESJBWR4arXEYLbu65+P8IcXq2S5v8kW6zvmciSb8cgasTZFg=="],
+    "@reasonable-stack/types": ["@reasonable-stack/types@1.0.0", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "typescript": ">=6.0.0" } }, "sha512-y7LLNW1bD32YcjO4LC5mMDDrqc/cfii779JV4lDaQ/UJ920WuWD8B6ys3EL3YB6yh43UiREPp740xYcFujxpkw=="],
 
     "@types/better-sqlite3": ["@types/better-sqlite3@9.6.0", "", { "dependencies": { "@types/node": "*" } }, "sha512-ZEEwBSgMu7GYJOynoagg5X9JbxfL6dTJDsgViJIqh67jV44kyOr9RXfmFjLK5rzC4MWssP06t9hu/JwGDnUbCg=="],
 
