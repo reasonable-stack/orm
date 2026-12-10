@@ -1,6 +1,6 @@
 import { type Task, byId, sameType, suite, tasks, users } from './orm.fixture.js';
 import { beforeEach, expect, test } from 'bun:test';
-import { e, from } from '../src/orm.js';
+import { e, from } from './orm.js';
 
 const parent = tasks.as('parent');
 const child = tasks.as('child');

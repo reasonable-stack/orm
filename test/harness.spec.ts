@@ -4,7 +4,7 @@ import { dialect as postgres } from '../src/dialects/postgres.js';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { describe, expect, test } from 'bun:test';
 import { client as pg } from '../src/clients/pg.js';
-import { defineDatabase, from, t, table } from '../src/orm.js';
+import { defineDatabase, from, t, table } from './orm.js';
 import { Date } from '@reasonable-stack/types';
 import BetterSqlite3 from 'better-sqlite3';
 import { Database } from 'bun:sqlite';

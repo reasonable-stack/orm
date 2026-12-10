@@ -2,7 +2,7 @@ import { type Task, type User, sameType, tasks, users } from './orm.fixture.js';
 import { DateTime, now, z } from '@reasonable-stack/types';
 import { describe, expect, test } from 'bun:test';
 import { randomUUIDv7 } from 'node:crypto';
-import { from, t, table } from '../src/orm.js';
+import { from, t, table } from './orm.js';
 import { defineType } from '../src/column.js';
 
 const ID = randomUUIDv7();

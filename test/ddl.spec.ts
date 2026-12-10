@@ -1,4 +1,4 @@
-import { type Dialect, type IDatabase, defineDatabase, from, into, t, table } from '../src/orm.js';
+import { type Dialect, type IDatabase, defineDatabase, from, into, t, table } from './orm.js';
 import { dialect as postgres } from '../src/dialects/postgres.js';
 import { type Decimal, z } from '@reasonable-stack/types';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';

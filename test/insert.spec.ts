@@ -1,5 +1,5 @@
 import { type Task, type User, sameType, samples, suite, tasks, users } from './orm.fixture.js';
-import { e, from, into, t, table } from '../src/orm.js';
+import { e, from, into, t, table } from './orm.js';
 import { DateTime } from '@reasonable-stack/types';
 import { randomUUIDv7 } from 'node:crypto';
 import { expect, test } from 'bun:test';

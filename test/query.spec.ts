@@ -1,7 +1,7 @@
 import { type Task, sameType, samples, suite, tasks, users } from './orm.fixture.js';
 import { DateTime, Decimal, Duration, now } from '@reasonable-stack/types';
 import { beforeEach, expect, test } from 'bun:test';
-import { e, from, into } from '../src/orm.js';
+import { e, from, into } from './orm.js';
 
 const kinds = (rows: Task[]) => rows.map(row => row.payload.kind).toSorted();
 

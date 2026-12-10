@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { type IDatabase, defineDatabase, from, into, t, table } from '../src/orm.js';
+import { type IDatabase, defineDatabase, from, into, t, table } from './orm.js';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { sameType, sample, suite } from './orm.fixture.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';

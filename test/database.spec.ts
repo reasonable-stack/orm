@@ -1,4 +1,4 @@
-import { type IDatabase, from, into } from '../src/orm.js';
+import { type IDatabase, from, into } from './orm.js';
 import { suite, users } from './orm.fixture.js';
 import { expect, test } from 'bun:test';
 

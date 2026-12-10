@@ -1,7 +1,7 @@
 import { type Task, byId, sameType, samples, suite, tasks } from './orm.fixture.js';
 import { DateTime, Decimal, now } from '@reasonable-stack/types';
 import { beforeEach, expect, test } from 'bun:test';
-import { e, from, into } from '../src/orm.js';
+import { e, from, into } from './orm.js';
 
 const parent = tasks.as('parent');
 const child = tasks.as('child');

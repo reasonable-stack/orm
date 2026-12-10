@@ -1,6 +1,6 @@
 import { type Sample, nulls, sample, sameType, samples, suite } from './orm.fixture.js';
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
-import { e, from, into } from '../src/orm.js';
+import { e, from, into } from './orm.js';
 import { expect, test } from 'bun:test';
 
 const keys = Object.keys(sample) as (keyof typeof sample)[];
