@@ -3,6 +3,7 @@ import type { Client, Dialect } from './database.js';
 import { type Table, DEFS } from './expression.js';
 import { encode, literal, quote } from './sql.js';
 import type { ColumnDef } from './column.js';
+import { isDeepStrictEqual } from 'node:util';
 import { u } from './utils.js';
 
 // a table, along with the SQL of values for rows that already exist, by the name
@@ -85,8 +86,9 @@ const same = (a: ColumnState, b: ColumnState): boolean => a.type === b.type
   && a.unsigned      === b.unsigned
   && a.autoincrement === b.autoincrement;
 
+// in order, since a key's order is what its index is sorted by
 const keysChange = (before: TableState, after: TableState): boolean =>
-  new Set(keysOf(before.columns)).symmetricDifference(new Set(keysOf(after.columns))).size > 0;
+  !isDeepStrictEqual(keysOf(before.columns), keysOf(after.columns));
 
 const assertFilled = (table: Target, added: ColumnState[]): void => {
   const empty = added.find(col => !col.nullable && !col.autoincrement && table.backfills[col.name] === undefined);

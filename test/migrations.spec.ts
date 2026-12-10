@@ -368,6 +368,7 @@ CREATE TABLE things (name TEXT);
     ['the primary key',            { things },                            { things: table('things', { id: id(), name: t('name').string().primaryKey() }) }],
     ['whether there\'s a primary key', { things },                        { things: table('things', { id: t('id').integer(), name: name() }) }],
     ['a part of the primary key',  { things },                            { things: table('things', { id: id(), name: name(), n: t('n').integer().primaryKey().default(7) }) }],
+    ['the order of the primary key', { things: table('things', { id: id(), name: name().primaryKey() }) }, { things: table('things', { name: name().primaryKey(), id: id() }) }],
     ['many things', { things }, { others, things: table('things', {
       id: id().autoincrement(),
       name: t('name').string({ length: 300 }).nullable(),
