@@ -1,4 +1,4 @@
-import { type IDatabase, setup, t, table } from '../src/index.js';
+import { type IDatabase, defineDatabase, t, table } from '../src/index.js';
 import { client as betterSqlite3 } from '../src/clients/better-sqlite3.js';
 import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { client as bunPostgres } from '../src/clients/bun-postgres.js';
@@ -160,10 +160,10 @@ type Engine = {
 
 const schema = { users, tasks, samples };
 
-const onSqlite = setup({ dialect: sqlite, client: bunSqlite, schema });
-const onBetterSqlite3 = setup({ dialect: sqlite, client: betterSqlite3, schema });
-const onPostgres = setup({ dialect: postgres, client: bunPostgres, schema });
-const onPg = setup({ dialect: postgres, client: pg, schema });
+const onSqlite = defineDatabase({ dialect: sqlite, client: bunSqlite, schema });
+const onBetterSqlite3 = defineDatabase({ dialect: sqlite, client: betterSqlite3, schema });
+const onPostgres = defineDatabase({ dialect: postgres, client: bunPostgres, schema });
+const onPg = defineDatabase({ dialect: postgres, client: pg, schema });
 
 const engines: Engine[] = [
   {

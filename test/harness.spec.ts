@@ -4,11 +4,10 @@ import { dialect as postgres } from '../src/dialects/postgres.js';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { describe, expect, test } from 'bun:test';
 import { client as pg } from '../src/clients/pg.js';
-import { from, setup, t, table } from '../src/orm.js';
+import { defineDatabase, from, t, table } from '../src/orm.js';
 import { Date } from '@reasonable-stack/types';
 import BetterSqlite3 from 'better-sqlite3';
 import { Database } from 'bun:sqlite';
-import { sameType } from './orm.fixture.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,20 +15,13 @@ import { Pool } from 'pg';
 
 const things = table('things', { id: t('id').integer().primaryKey(), on: t('on').date() });
 
-describe('setup', () => {
-  test('gives back the tables of the schema', () => {
-    const { s } = setup({ dialect: sqlite, client: bunSqlite, schema: { things } });
-
-    expect(s.things).toBe(things);
-    sameType<typeof s, { things: typeof things }>();
-  });
-
+describe('defineDatabase', () => {
   test('only harnesses connections of its client', () => {
     const rejected = () => {
       // @ts-expect-error not a pg pool
-      setup({ dialect: postgres, client: pg, schema: { } }).harness(new Database(':memory:'));
+      defineDatabase({ dialect: postgres, client: pg, schema: { } }).harness(new Database(':memory:'));
       // @ts-expect-error not a bun:sqlite database
-      setup({ dialect: sqlite, client: bunSqlite, schema: { } }).harness(new BetterSqlite3(':memory:'));
+      defineDatabase({ dialect: sqlite, client: bunSqlite, schema: { } }).harness(new BetterSqlite3(':memory:'));
     };
 
     expect(rejected).toBeFunction();
@@ -41,7 +33,7 @@ describe.each([
   ['better-sqlite3', (file = ':memory:') => new BetterSqlite3(file), betterSqlite3],
 ] as const)('harness [%s]', (_, open, client) => {
   const busyTimeout = async (handle: never) => {
-    const db = setup({ dialect: sqlite, client: client as typeof bunSqlite, schema: { } }).harness(handle);
+    const db = defineDatabase({ dialect: sqlite, client: client as typeof bunSqlite, schema: { } }).harness(handle);
     const [row] = await db.exec('PRAGMA busy_timeout', []);
 
     return Number(Object.values(row!)[0]);
@@ -62,7 +54,7 @@ describe.each([
   test('writes ahead to a log, unless told otherwise', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-'));
     const journal = async (handle: never) => {
-      const db = setup({ dialect: sqlite, client: client as typeof bunSqlite, schema: { } }).harness(handle);
+      const db = defineDatabase({ dialect: sqlite, client: client as typeof bunSqlite, schema: { } }).harness(handle);
       const [row] = await db.exec('PRAGMA journal_mode', []);
 
       return Object.values(row!)[0];
@@ -86,7 +78,7 @@ describe.each([
 
   test('shares the turns at transactions with others that harness the same database', async () => {
     const handle = open() as never;
-    const { harness, genSchemaDDL } = setup({ dialect: sqlite, client: client as typeof bunSqlite, schema: { things } });
+    const { harness, genSchemaDDL } = defineDatabase({ dialect: sqlite, client: client as typeof bunSqlite, schema: { things } });
     const [a, b] = [harness(handle), harness(handle)];
     for (const sql of genSchemaDDL()) await a.exec(sql, []);
 
@@ -103,7 +95,7 @@ describe.each([
 
 describe('harness [pg]', () => {
   const SERVER = 'postgres://postgres:postgres@localhost:5432/stack_test';
-  const { harness } = setup({ dialect: postgres, client: pg, schema: { } });
+  const { harness } = defineDatabase({ dialect: postgres, client: pg, schema: { } });
 
   test('handles errors of idle clients, unless someone else does', async () => {
     const [bare, handled] = [new Pool({ connectionString: SERVER }), new Pool({ connectionString: SERVER })];
@@ -120,7 +112,7 @@ describe('harness [pg]', () => {
 
   test('leaves alone how others read from the same pool', async () => {
     const pool = new Pool({ connectionString: SERVER });
-    const db = setup({ dialect: postgres, client: pg, schema: { things } }).harness(pool);
+    const db = defineDatabase({ dialect: postgres, client: pg, schema: { things } }).harness(pool);
 
     try {
       const [ours] = await db.exec('SELECT DATE \'2024-02-29\' AS "on"', []);

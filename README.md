@@ -6,7 +6,7 @@ It's a type-safe query builder for PostgreSQL and SQLite, on Bun or Node, that
 writes its own migrations.
 
 ```ts
-import { from, into, setup, t, table } from '@reasonable-stack/orm';
+import { defineDatabase, from, into, t, table } from '@reasonable-stack/orm';
 import { dialect } from '@reasonable-stack/orm/dialects/postgres';
 import { client } from '@reasonable-stack/orm/clients/pg';
 import { Pool } from 'pg';
@@ -18,7 +18,7 @@ const users = table('users', {
   createdAt: t('created_at').timestamp().generated({ on: 'insert' }),
 });
 
-const { harness } = setup({ dialect, client, schema: { users } });
+const { harness } = defineDatabase({ dialect, client, schema: { users } });
 const db = harness(new Pool({ connectionString: 'postgres://localhost:5432/app' }));
 
 await into(users)
@@ -93,11 +93,11 @@ A database is set up once, with the SQL dialect it speaks, the client that
 talks to it, and the tables it has:
 
 ```ts
-import { setup } from '@reasonable-stack/orm';
+import { defineDatabase } from '@reasonable-stack/orm';
 import { dialect } from '@reasonable-stack/orm/dialects/postgres';
 import { client } from '@reasonable-stack/orm/clients/pg';
 
-export const { harness, snapshot, migrate, s } = setup({
+export const { harness, snapshot, migrate } = defineDatabase({
   dialect,
   client,
   schema: { users, tasks },
@@ -115,14 +115,11 @@ import { Pool } from 'pg';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const db = harness(pool);
 
-const schools = await from(s.schools).all(db);
+const rows = await from(schools).all(db);
 betterAuth({ database: pool });
 
 await pool.end();
 ```
-
-`s` is the `schema` you gave `setup()`, so that every table can be imported from
-one place, and `from(s.schools)` leaves the name `schools` free for its rows.
 
 Readying a connection changes it, for the ORM to work as it should:
 
@@ -145,7 +142,7 @@ import { Database } from 'bun:sqlite';
 import { dialect } from '@reasonable-stack/orm/dialects/sqlite';
 import { client } from '@reasonable-stack/orm/clients/bun-sqlite';
 
-const { harness } = setup({ dialect, client, schema: { users, tasks } });
+const { harness } = defineDatabase({ dialect, client, schema: { users, tasks } });
 
 const db = harness(new Database('./app.sqlite'));
 ```
@@ -696,11 +693,11 @@ databases that harness the same connection.
 ## Migrations
 
 Migrations are written for you, out of what changed in the schema since the
-last ones, as plain SQL files. Once `setup()` is given a directory to keep them
-in:
+last ones, as plain SQL files. Once `defineDatabase()` is given a directory to
+keep them in:
 
 ```ts
-const { snapshot, migrate } = setup({
+const { snapshot, migrate } = defineDatabase({
   dialect,
   client,
   schema: { users, tasks },

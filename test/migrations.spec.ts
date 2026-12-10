@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { type IDatabase, from, into, setup, t, table } from '../src/orm.js';
+import { type IDatabase, defineDatabase, from, into, t, table } from '../src/orm.js';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { sameType, sample, suite } from './orm.fixture.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ import { randomUUIDv7 } from 'node:crypto';
 import { Database } from 'bun:sqlite';
 import { tmpdir } from 'node:os';
 
-type Definition = Parameters<typeof setup>[0];
+type Definition = Parameters<typeof defineDatabase>[0];
 type Schema = Definition['schema'];
 
 const TABLES = ['things', 'others', 'people', 'spec_migrations'];
@@ -80,7 +80,7 @@ suite('migrations', (ctx) => {
     rmSync(tmp, { recursive: true });
   });
 
-  const using = (schema: Schema) => setup({
+  const using = (schema: Schema) => defineDatabase({
     dialect: ctx.db.dialect,
     client: ctx.db.client,
     schema,
@@ -330,7 +330,7 @@ CREATE TABLE things (name TEXT);
     test('names its table as told, or else after what it is', async () => {
       handwrite('migrations/1_a.sql', '');
       await ctx.db.exec('DROP TABLE IF EXISTS schema_migrations', []);
-      await setup({ dialect: ctx.db.dialect, client: ctx.db.client, schema: { }, migrations: { dir } }).migrate(ctx.db);
+      await defineDatabase({ dialect: ctx.db.dialect, client: ctx.db.client, schema: { }, migrations: { dir } }).migrate(ctx.db);
 
       expect(await rows('schema_migrations')).toHaveLength(1);
       await ctx.db.exec('DROP TABLE schema_migrations', []);
@@ -551,9 +551,9 @@ CREATE TABLE things (name TEXT);
   });
 });
 
-describe('setup', () => {
+describe('defineDatabase', () => {
   test('refuses migrations without a directory for them', async () => {
-    const { harness, snapshot, migrate } = setup({ dialect, client, schema: { things } });
+    const { harness, snapshot, migrate } = defineDatabase({ dialect, client, schema: { things } });
     const db = harness(new Database(':memory:'));
 
     await expect(snapshot()).rejects.toThrow('migrations');

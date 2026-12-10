@@ -121,13 +121,10 @@ class Database implements IDatabase {
   }
 }
 
-export const setup = <H, S extends Schema>({ dialect, client, schema, migrations }: Definition<H, S>) => ({
+export const defineDatabase = <H, S extends Schema>({ dialect, client, schema, migrations }: Definition<H, S>) => ({
   /** Readies a connection of the client's for the ORM, e.g. a `Pool` of pg. It's still yours to close. */
   harness: (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): IDatabase =>
     new Database(dialect, client, loggers, client.harness(handle)),
-
-  /** The tables of the schema, under the keys they were given. */
-  s: schema,
 
   /** The statements that create all tables and indexes of the schema, to be run one by one. */
   genSchemaDDL: (): string[] => genSchemaDDL(dialect, schema),
