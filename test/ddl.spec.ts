@@ -99,11 +99,23 @@ describe('genSchemaDDL', () => {
       j: t('j').text(),
       k: t('k').timestamp(),
       l: t('l').uuidv7(),
+      m: t('m').citext(),
     });
-    const types = (dialect: Dialect) => ddl(dialect, { everything })[0]!.split('\n').slice(1, -1).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
+    const types = (dialect: Dialect) => ddl(dialect, { everything }).find(sql => sql.startsWith('CREATE TABLE'))!.split('\n').slice(1, -1).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
 
-    expect(types(postgres)).toEqual(['BIGINT', 'BYTEA', 'BOOLEAN', 'DATE', 'NUMERIC(12, 2)', 'DOUBLE PRECISION', 'INTEGER', 'JSONB', 'VARCHAR(255)', 'TEXT', 'TIMESTAMPTZ', 'UUID']);
-    expect(types(sqlite)).toEqual(['INTEGER', 'BLOB', 'INTEGER', 'TEXT', 'REAL', 'REAL', 'INTEGER', 'TEXT', 'TEXT', 'TEXT', 'INTEGER', 'TEXT']);
+    expect(types(postgres)).toEqual(['BIGINT', 'BYTEA', 'BOOLEAN', 'DATE', 'NUMERIC(12, 2)', 'DOUBLE PRECISION', 'INTEGER', 'JSONB', 'VARCHAR(255)', 'TEXT', 'TIMESTAMPTZ', 'UUID', 'CITEXT']);
+    expect(types(sqlite)).toEqual(['INTEGER', 'BLOB', 'INTEGER', 'TEXT', 'REAL', 'REAL', 'INTEGER', 'TEXT', 'TEXT', 'TEXT', 'INTEGER', 'TEXT', 'TEXT COLLATE NOCASE']);
+  });
+
+  test('creates the extensions its types need, once and first', () => {
+    const emails = table('emails', { address: t('address').citext().primaryKey() });
+    const names = table('names', { name: t('name').citext() });
+    const extensions = (statements: string[]) => statements.filter(sql => sql.startsWith('CREATE EXTENSION'));
+
+    expect(ddl(postgres, { emails, names })[0]).toBe('CREATE EXTENSION IF NOT EXISTS citext');
+    expect(extensions(ddl(postgres, { emails, names }))).toHaveLength(1);
+    expect(extensions(ddl(postgres, { users, tasks }))).toEqual([]);
+    expect(extensions(ddl(sqlite, { emails, names }))).toEqual([]);
   });
 
   test('leaves out options that types don\'t have', () => {
@@ -161,10 +173,11 @@ describe('genSchemaDDL', () => {
 
 suite('genSchemaDDL, when run', (ctx) => {
   // creates the table, for as long as the test takes
-  const creating = async (schema: Schema, fn: (db: IDatabase) => Promise<void>) => {
+  const creating = async (schema: Schema, fn: (db: IDatabase) => Promise<void>, before?: (db: IDatabase) => Promise<void>) => {
     const oops = new Error('undo it all');
 
     const undone = ctx.db.transaction(async (tx) => {
+      await before?.(tx);
       for (const sql of ddl(ctx.db.dialect, schema)) await tx.exec(sql, []);
       await fn(tx);
       throw oops;
@@ -184,6 +197,22 @@ suite('genSchemaDDL, when run', (ctx) => {
     const insert = ctx.db.exec(`INSERT INTO samples (an_integer) VALUES ('nope')`, []);
 
     await expect(insert).rejects.toThrow();
+  });
+
+  test('compares case-insensitive text without regard to case', async () => {
+    const emails = table('emails', { address: t('address').citext().primaryKey(), n: t('n').integer().default(0) });
+
+    // undone along with the rest, so that the schema has to create it
+    const uninstalled = async (db: IDatabase) => { if (ctx.engine === 'postgres') await db.exec('DROP EXTENSION IF EXISTS citext', []); };
+
+    await creating({ emails }, async (db) => {
+      await into(emails).values({ address: 'Jane@Example.com' }).insert(db);
+
+      expect(await from(emails).where(emails.address, '=', 'jane@example.COM').one(db)).toEqual({ address: 'Jane@Example.com', n: 0 });
+      expect(await from(emails).where(emails.address, 'IN', ['JANE@example.com']).count(db)).toBe(1);
+      // unique, whatever the case
+      await expect(into(emails).values({ address: 'JANE@EXAMPLE.COM' }).insert(db)).rejects.toThrow();
+    }, uninstalled);
   });
 
   test('takes many primary keys', async () => {

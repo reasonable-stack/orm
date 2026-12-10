@@ -124,8 +124,15 @@ export const createTable = (dialect: Dialect, { name, columns }: TableState, { i
   ]);
 };
 
+// what makes the types of columns available, once each
+export const extensionsOf = (dialect: Dialect, cols: ColumnDef[]): string[] =>
+  [...new Set(cols.flatMap(col => dialect.extensions?.[col.primitive] ?? []))];
+
 /** The statements that create a schema's tables and their indexes. */
-export const genSchemaDDL = (dialect: Dialect, schema: Schema): string[] => statesOf(dialect, schema).flatMap(table => [
-  createTable(dialect, table),
-  ...table.indexes.map(index => index.sql),
-]);
+export const genSchemaDDL = (dialect: Dialect, schema: Schema): string[] => [
+  ...extensionsOf(dialect, Object.values(schema).flatMap(table => Object.values(table[DEFS]))),
+  ...statesOf(dialect, schema).flatMap(table => [
+    createTable(dialect, table),
+    ...table.indexes.map(index => index.sql),
+  ]),
+];

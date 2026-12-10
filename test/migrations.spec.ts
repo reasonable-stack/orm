@@ -142,6 +142,19 @@ suite('migrations', (ctx) => {
       expect(contents(urls)).toEqual(['ALTER TABLE "things" ADD COLUMN "note" TEXT;\n\nCREATE INDEX "things_name_idx" ON "things" ("name");\n']);
     });
 
+    test('makes types available first, where columns come to be of them', async () => {
+      const extended = (urls: URL[]) => contents(urls).map(sql => sql.startsWith('CREATE EXTENSION IF NOT EXISTS citext;\n\n'));
+      const needed = ctx.engine === 'postgres';
+      const people = table('people', { id: id(), email: t('email').citext() });
+      const retyped = table('things', { id: id(), name: t('name').citext() });
+      const added = table('things', { id: id(), name: t('name').citext(), n: t('n').citext().nullable() });
+
+      expect(extended(await using({ things, people }).snapshot())).toEqual([false, needed]);
+      expect(extended(await using({ people, things: retyped }).snapshot())).toEqual([needed]);
+      expect(extended(await using({ people, things: added }).snapshot())).toEqual([needed]);
+      expect(extended(await using({ things: added, people: table('people', { id: id(), email: t('email').citext(), note: t('note').text().nullable() }) }).snapshot())).toEqual([false]);
+    });
+
     test('goes on with many changes', async () => {
       await using({ things, others }).snapshot();
       const people = table('people', { id: id() });
@@ -353,6 +366,9 @@ CREATE TABLE things (name TEXT);
     ['a required column',          { things },                            withN(t('n').integer().default(7))],
     ['an unsigned column',         { things },                            withN(t('n').integer({ unsigned: true }).default(7))],
     ['a unique column',            { things },                            withN(t('n').integer().nullable().unique())],
+    ['a case-insensitive column', { things },                           withN(t('n').citext().nullable())],
+    ['a case-insensitive table',  { things },                           { things, others: table('others', { id: id(), name: t('name').citext() }) }],
+    ['case-insensitivity',        { things },                           { things: table('things', { id: id(), name: t('name').citext() }) }],
     ['an index',                   { things },                            { things: table('things', { id: id(), name: name() }, { indexes: [{ columns: ['name'] }] }) }],
     ['an index and its column',    { things },                            { things: table('things', { id: id(), name: name(), n: t('n').integer().nullable() }, { indexes: [{ columns: ['n'] }] }) }],
     ['what an index is like',      { things: table('things', { id: id(), name: name() }, { indexes: [{ columns: ['name'] }] }) }, { things: table('things', { id: id(), name: name() }, { indexes: [{ columns: ['name'], unique: true, where: 'id > 0' }] }) }],

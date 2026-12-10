@@ -78,6 +78,7 @@ describe('table', () => {
   test('refuses embedded fields that only make sense as columns', () => {
     expect(() => table('things', { a: t('a').embedsOne({ b: t('b').uuidv7().generated({ on: 'insert' }) }) })).toThrow('"b"');
     expect(() => table('things', { a: t('a').embedsOne({ b: t('b').integer().autoincrement() }) })).toThrow('"b"');
+    expect(() => table('things', { a: t('a').embedsOne({ b: t('b').citext() }) })).toThrow('"b"');
   });
 
   test.each(['$name', 'na"me', 'na\\me'])('refuses an embedded field named %p', (name) => {

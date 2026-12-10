@@ -36,6 +36,7 @@ export const dialect: Dialect = {
     BIGINT:    'BIGINT',
     BINARY:    'BYTEA',
     BOOLEAN:   'BOOLEAN',
+    CITEXT:    'CITEXT',
     DATE:      'DATE',
     DECIMAL:   'NUMERIC({precision}, {scale})',
     FLOAT:     'DOUBLE PRECISION',
@@ -45,6 +46,10 @@ export const dialect: Dialect = {
     TEXT:      'TEXT',
     TIMESTAMP: 'TIMESTAMPTZ',
     UUID:      'UUID',
+  },
+
+  extensions: {
+    CITEXT: 'CREATE EXTENSION IF NOT EXISTS citext',
   },
 
   // by default, as opposed to always: it can be given a value

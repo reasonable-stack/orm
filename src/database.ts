@@ -35,6 +35,9 @@ export type Dialect = {
   /** The types of columns. */
   types: Record<Primitive, Template<keyof Options>>,
 
+  /** What makes a type available, for those that come from extensions. */
+  extensions?: Partial<Record<Primitive, string>>,
+
   /** What makes a column autoincrement. */
   autoincrement: string,
 

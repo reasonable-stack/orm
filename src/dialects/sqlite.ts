@@ -41,6 +41,8 @@ export const dialect: Dialect = {
     BIGINT:    'INTEGER',
     BINARY:    'BLOB',
     BOOLEAN:   'INTEGER',
+    // only ignores the case of ASCII letters
+    CITEXT:    'TEXT COLLATE NOCASE',
     DATE:      'TEXT',
     DECIMAL:   'REAL',
     FLOAT:     'REAL',

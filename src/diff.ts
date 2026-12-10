@@ -1,4 +1,4 @@
-import { type ColumnState, type Schema, type TableState, createTable, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
+import { type ColumnState, type Schema, type TableState, createTable, extensionsOf, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
 import type { Client, Dialect } from './database.js';
 import { type Table, DEFS } from './expression.js';
 import { encode, literal, quote } from './sql.js';
@@ -6,9 +6,9 @@ import type { ColumnDef } from './column.js';
 import { isDeepStrictEqual } from 'node:util';
 import { u } from './utils.js';
 
-// a table, along with the SQL of values for rows that already exist, by the name
-// of their column
-type Target = TableState & { backfills: Record<string, string | undefined> };
+// a table, along with the SQL of values for rows that already exist, and what
+// makes their types available, by the name of their column
+type Target = TableState & { backfills: Record<string, string | undefined>, extensions: Record<string, string[]> };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 // TARGETS                                                                    //
@@ -32,7 +32,12 @@ const backfillOf = (client: Client, col: ColumnDef): string | undefined =>
 const targetOf = (dialect: Dialect, client: Client, table: Table): Target => ({
   ...stateOf(dialect, table),
   backfills: Object.fromEntries(Object.values(table[DEFS]).map(col => [col.name, backfillOf(client, col)])),
+  extensions: Object.fromEntries(Object.values(table[DEFS]).map(col => [col.name, extensionsOf(dialect, [col])])),
 });
+
+// what makes the types of the columns available, for those that come to be
+const extensionsFor = (table: Target, cols: ColumnState[]): string[] =>
+  [...new Set(cols.flatMap(col => table.extensions[col.name] ?? []))];
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 // COMPARISON                                                                 //
@@ -193,7 +198,11 @@ const changeTable = (dialect: Dialect, before: TableState, after: Target): strin
   const gone = before.indexes.filter(index => named(after.indexes, index.name)?.sql !== index.sql);
   const made = after.indexes.filter(index => rebuilt || named(before.indexes, index.name)?.sql !== index.sql);
 
+  // columns that come to be of their type
+  const typed = rebuilt ? after.columns : [...added, ...kept.filter(pair => pair.before.type !== pair.after.type).map(pair => pair.after)];
+
   return [
+    ...extensionsFor(after, typed),
     ...gone.map(index => `DROP INDEX ${quote(index.name)}`),
     ...rebuilt ? rebuildTable(dialect, after, columns) : alterTable(dialect, before, after, columns),
     ...made.map(index => index.sql),
@@ -212,7 +221,7 @@ export const diff = (dialect: Dialect, client: Client, before: TableState[], sch
   const changes = [
     ...tables.dropped.map(({ name }) => ({ name: `drop_${name}`, statements: [`DROP TABLE ${quote(name)}`] })),
     ...tables.kept.map(pair => ({ name: `alter_${pair.after.name}`, statements: changeTable(dialect, pair.before, pair.after) })),
-    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [createTable(dialect, table), ...table.indexes.map(index => index.sql)] })),
+    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [...extensionsFor(table, table.columns), createTable(dialect, table), ...table.indexes.map(index => index.sql)] })),
   ];
 
   return changes.filter(({ statements }) => statements.length > 0);

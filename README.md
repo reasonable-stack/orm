@@ -204,26 +204,34 @@ properties: `tasks.status` is the `status` column, for queries to use.
 
 ### Column types
 
-| builder                          | TS type                  | postgres           | sqlite    |
-| :------------------------------- | :----------------------- | :----------------- | :-------- |
-| `.bigint({ unsigned? })`         | `bigint`                 | `BIGINT`           | `INTEGER` |
-| `.binary()`                      | `Uint8Array`             | `BYTEA`            | `BLOB`    |
-| `.boolean()`                     | `boolean`                | `BOOLEAN`          | `INTEGER` |
-| `.date()`                        | `Date`                   | `DATE`             | `TEXT`    |
-| `.decimal({ precision, scale })` | `Decimal`                | `NUMERIC(p, s)`    | `REAL`    |
-| `.enum([...values])`             | a union of the values    | `VARCHAR(n)`       | `TEXT`    |
-| `.float()`                       | `number`                 | `DOUBLE PRECISION` | `REAL`    |
-| `.integer({ unsigned? })`        | `number`                 | `INTEGER`          | `INTEGER` |
-| `.json()`                        | `unknown`, until refined | `JSONB`            | `TEXT`    |
-| `.record()`                      | `Record<string, any>`    | `JSONB`            | `TEXT`    |
-| `.string({ length? })`           | `string`                 | `VARCHAR(length)`  | `TEXT`    |
-| `.text()`                        | `string`                 | `TEXT`             | `TEXT`    |
-| `.timestamp()`                   | `DateTime`               | `TIMESTAMPTZ`      | `INTEGER` |
-| `.uuidv7()`                      | `string`                 | `UUID`             | `TEXT`    |
-| `.embedsOne({ ... })`            | an object                | `JSONB`            | `TEXT`    |
-| `.embedsMany({ ... })`           | a list of objects        | `JSONB`            | `TEXT`    |
+| builder                          | TS type                  | postgres           | sqlite                |
+| :------------------------------- | :----------------------- | :----------------- | :-------------------- |
+| `.bigint({ unsigned? })`         | `bigint`                 | `BIGINT`           | `INTEGER`             |
+| `.binary()`                      | `Uint8Array`             | `BYTEA`            | `BLOB`                |
+| `.boolean()`                     | `boolean`                | `BOOLEAN`          | `INTEGER`             |
+| `.citext()`                      | `string`                 | `CITEXT`           | `TEXT COLLATE NOCASE` |
+| `.date()`                        | `Date`                   | `DATE`             | `TEXT`                |
+| `.decimal({ precision, scale })` | `Decimal`                | `NUMERIC(p, s)`    | `REAL`                |
+| `.enum([...values])`             | a union of the values    | `VARCHAR(n)`       | `TEXT`                |
+| `.float()`                       | `number`                 | `DOUBLE PRECISION` | `REAL`                |
+| `.integer({ unsigned? })`        | `number`                 | `INTEGER`          | `INTEGER`             |
+| `.json()`                        | `unknown`, until refined | `JSONB`            | `TEXT`                |
+| `.record()`                      | `Record<string, any>`    | `JSONB`            | `TEXT`                |
+| `.string({ length? })`           | `string`                 | `VARCHAR(length)`  | `TEXT`                |
+| `.text()`                        | `string`                 | `TEXT`             | `TEXT`                |
+| `.timestamp()`                   | `DateTime`               | `TIMESTAMPTZ`      | `INTEGER`             |
+| `.uuidv7()`                      | `string`                 | `UUID`             | `TEXT`                |
+| `.embedsOne({ ... })`            | an object                | `JSONB`            | `TEXT`                |
+| `.embedsMany({ ... })`           | a list of objects        | `JSONB`            | `TEXT`                |
 
 SQLite tables are `STRICT`, so each column only takes values of its type.
+
+`.citext()` is text that compares without regard to case, in queries, unique
+keys and indexes alike: `'Jane@Example.com'` equals `'jane@example.com'`, and
+reads back as it was written. On PostgreSQL it comes from the `citext`
+extension, which the schema and migrations create where it's needed. SQLite
+only ignores the case of ASCII letters (`'É'` doesn't equal `'é'`). Embedded
+fields can't be `.citext()`.
 
 `.string()` holds up to 255 characters, unless given a `length`, and
 `.enum()`'s `n` is its longest value's length. `unsigned` numbers can't go

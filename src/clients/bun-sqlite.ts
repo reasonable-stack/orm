@@ -15,6 +15,7 @@ const codecs: Client['codecs'] = {
   BIGINT:    { encode: u.self<bigint>,     decode: BigInt                                                                            },
   BINARY:    { encode: u.self<Uint8Array>, decode: u.self<Uint8Array>                                                                },
   BOOLEAN:   { encode: Number,             decode: (value: number | bigint) => Number(value) === 1                                   },
+  CITEXT:    { encode: u.self<string>,     decode: u.self<string>                                                                    },
   DATE:      { encode: String,             decode: u.into(Date)                                                                      },
   DECIMAL:   { encode: String,             decode: (value: number | bigint | string, { scale }) => round(Decimal.from(value), scale) },
   FLOAT:     { encode: u.self<number>,     decode: Number                                                                            },

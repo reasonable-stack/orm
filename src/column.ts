@@ -6,6 +6,7 @@ export type Primitive =
   | 'BIGINT'    // supports `autoincrement` and `unsigned`
   | 'BINARY'    // embedded as a base64 string
   | 'BOOLEAN'
+  | 'CITEXT'    // text that compares without regard to case
   | 'DATE'
   | 'DECIMAL'   // aka numeric, takes `precision` and `scale`
   | 'FLOAT'
@@ -208,6 +209,13 @@ const boolean = defineType({
   embed: self<boolean>,
 });
 
+const citext = defineType({
+  primitive: 'CITEXT',
+  schema: z.string(),
+  features: { primaryKey: true, unique: true, nullable: true, refine: true },
+  embed: self<string>,
+});
+
 const date = defineType({
   primitive: 'DATE',
   schema: z.coerce.date(),
@@ -308,6 +316,7 @@ const assertEmbeddable = (fields: ColumnDefs): ColumnDefs => {
     if (ODD.test(field.name)) u.raise(`"${field.name}" can't be the name of an embedded field`);
     if (field.generated)      u.raise(`"${key}" is an embedded field, which can't be generated (give it a default instead)`);
     if (field.autoincrement)  u.raise(`"${key}" is an embedded field, which can't autoincrement`);
+    if (field.primitive === 'CITEXT') u.raise(`"${key}" is an embedded field, which can't ignore case (only columns can)`);
   }
 
   return fields;
@@ -330,6 +339,7 @@ export const t = <N extends string>(name: N) => ({
   bigint:    (options: { unsigned?: boolean } = { }) => bigint(name, options),
   binary:    () => binary(name),
   boolean:   () => boolean(name),
+  citext:    () => citext(name),
   date:      () => date(name),
   decimal:   (options: { precision: number, scale: number }) => decimal(name, options),
   float:     () => float(name),

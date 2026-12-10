@@ -9,6 +9,7 @@ const codecs: Client['codecs'] = {
   BIGINT:    { encode: u.self<bigint>,     decode: BigInt                                   },
   BINARY:    { encode: u.self<Uint8Array>, decode: (value: Buffer) => new Uint8Array(value) },
   BOOLEAN:   { encode: u.self<boolean>,    decode: u.self<boolean>                          },
+  CITEXT:    { encode: u.self<string>,     decode: u.self<string>                           },
   DATE:      { encode: u.stringify,        decode: u.into(Date)                             },
   DECIMAL:   { encode: u.stringify,        decode: u.into(Decimal)                          },
   FLOAT:     { encode: u.self<number>,     decode: Number                                   },
