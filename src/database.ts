@@ -70,8 +70,10 @@ export type Client<H = any> = {
   /** What goes before a parameter's number, e.g. `$` for `$1`. */
   placeholder: string,
   codecs: Record<Primitive, Codec>,
-  /** Readies a connection for the ORM, which whoever made it still owns, and closes. */
+  /** Readies a connection for the ORM, which takes it over. */
   harness: (handle: H) => Connection,
+  /** Closes a connection the ORM harnessed, once its transactions are over. */
+  close: (handle: H) => Promise<void>,
 };
 
 export type ILogger = {
@@ -87,6 +89,12 @@ export interface IDatabase {
   /** Runs any number of statements. */
   script(sql: string): Promise<void>;
   transaction<T>(fn: (tx: IDatabase) => Promise<T>): Promise<T>;
+}
+
+/** A database whose connection the ORM took over, and closes. */
+export interface HarnessedDatabase extends IDatabase {
+  /** Closes the connection, once its transactions are over. */
+  close(): Promise<void>;
 }
 
 type Definition<H, S extends Schema> = { dialect: Dialect, client: Client<H>, schema: S, migrations?: Migrations };
@@ -121,10 +129,20 @@ class Database implements IDatabase {
   }
 }
 
+class Harnessed extends Database implements HarnessedDatabase {
+  constructor(dialect: Dialect, client: Client, loggers: ILogger[], private readonly handle: unknown) {
+    super(dialect, client, loggers, client.harness(handle));
+  }
+
+  close(): Promise<void> {
+    return this.client.close(this.handle);
+  }
+}
+
 export const defineDatabase = <H, S extends Schema>({ dialect, client, schema, migrations }: Definition<H, S>) => ({
-  /** Readies a connection of the client's for the ORM, e.g. a `Pool` of pg. It's still yours to close. */
-  harness: (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): IDatabase =>
-    new Database(dialect, client, loggers, client.harness(handle)),
+  /** Readies a connection of the client's for the ORM, e.g. a `Pool` of pg, which then closes it. */
+  harness: (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): HarnessedDatabase =>
+    new Harnessed(dialect, client, loggers, handle),
 
   /** The statements that create all tables and indexes of the schema, to be run one by one. */
   genSchemaDDL: (): string[] => genSchemaDDL(dialect, schema),

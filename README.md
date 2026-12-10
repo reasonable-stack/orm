@@ -107,7 +107,8 @@ export const { harness, snapshot, migrate } = defineDatabase({
 
 `harness()` readies a connection of the driver's for the ORM, and returns the
 database that queries take. You make the connection, so you can share it with
-other libraries, and it's still yours to close:
+other libraries, but the ORM takes it over: closing the database closes the
+connection, once the transactions underway are over:
 
 ```ts
 import { Pool } from 'pg';
@@ -118,8 +119,11 @@ const db = harness(pool);
 const rows = await from(schools).all(db);
 betterAuth({ database: pool });
 
-await pool.end();
+await db.close(); // ends the pool
 ```
+
+Transactions get a database that can't be closed, since the connection under
+them isn't theirs.
 
 Readying a connection changes it, for the ORM to work as it should:
 

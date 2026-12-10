@@ -1,4 +1,4 @@
-import { type IDatabase, defineDatabase, t, table } from '../src/index.js';
+import { type HarnessedDatabase, type IDatabase, defineDatabase, t, table } from '../src/index.js';
 import { client as betterSqlite3 } from '../src/clients/better-sqlite3.js';
 import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { client as bunPostgres } from '../src/clients/bun-postgres.js';
@@ -148,14 +148,11 @@ const createDatabase = async () => {
 
 type Logger = IDatabase['loggers'][number];
 
-// a database, along with what closes its connection
-type Connected = { db: IDatabase, close: () => Promise<void> };
-
 type Engine = {
   name: 'postgres' | 'sqlite';
   driver: string;
   database: { genSchemaDDL: () => string[] };
-  connect: (loggers: Logger[]) => Promise<Connected>;
+  connect: (loggers: Logger[]) => Promise<HarnessedDatabase>;
 };
 
 const schema = { users, tasks, samples };
@@ -171,8 +168,7 @@ const engines: Engine[] = [
     driver: 'sqlite',
     database: onSqlite,
     connect: async (loggers) => {
-      const handle = new Database(':memory:');
-      return { db: onSqlite.harness(handle, { loggers }), close: async () => handle.close() };
+      return onSqlite.harness(new Database(':memory:'), { loggers });
     },
   },
   {
@@ -180,8 +176,7 @@ const engines: Engine[] = [
     driver: 'better-sqlite3',
     database: onBetterSqlite3,
     connect: async (loggers) => {
-      const handle = new BetterSqlite3(':memory:');
-      return { db: onBetterSqlite3.harness(handle, { loggers }), close: async () => { handle.close(); } };
+      return onBetterSqlite3.harness(new BetterSqlite3(':memory:'), { loggers });
     },
   },
   {
@@ -190,8 +185,7 @@ const engines: Engine[] = [
     database: onPostgres,
     connect: async (loggers) => {
       await createDatabase();
-      const handle = new SQL(`${SERVER}/${DATABASE}`);
-      return { db: onPostgres.harness(handle, { loggers }), close: () => handle.close() };
+      return onPostgres.harness(new SQL(`${SERVER}/${DATABASE}`), { loggers });
     },
   },
   {
@@ -200,8 +194,7 @@ const engines: Engine[] = [
     database: onPg,
     connect: async (loggers) => {
       await createDatabase();
-      const handle = new Pool({ connectionString: `${SERVER}/${DATABASE}` });
-      return { db: onPg.harness(handle, { loggers }), close: () => handle.end() };
+      return onPg.harness(new Pool({ connectionString: `${SERVER}/${DATABASE}` }), { loggers });
     },
   },
 ];
@@ -228,14 +221,13 @@ export const suite = (name: string, fn: (ctx: Context) => void) => {
     describe(`${name} [${engine.driver}]`, () => {
       const ctx: Context = { db: undefined as never, engine: engine.name, sqls: [], errors: [] };
       const logger: Logger = { debug: (sql) => { ctx.sqls.push(sql); }, error: (error) => { ctx.errors.push(error); } };
-      let connected: Connected | undefined;
+      let connected: HarnessedDatabase | undefined;
 
       beforeEach(async () => {
         if (connected) {
           await empty(ctx.db);
         } else {
-          connected = await engine.connect([logger]);
-          ctx.db = connected.db;
+          connected = ctx.db = await engine.connect([logger]);
           await recreate(ctx.db, engine);
         }
 

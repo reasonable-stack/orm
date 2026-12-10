@@ -26,9 +26,12 @@ const codecs: Client['codecs'] = {
   UUID:      { encode: u.self<string>,     decode: u.self<string>                                                                    },
 };
 
+// a connection, and when the transactions queued on it so far are over
+type Harnessing = Connection & { settled: () => Promise<void> };
+
 // there's a single connection, so transactions wait for each other. It's
 // manual because `Database#transaction` commits before async callbacks settle
-const connection = (db: Database): Connection => {
+const connection = (db: Database): Harnessing => {
   let last: Promise<unknown> = Promise.resolve();
 
   const exec: Connection['exec'] = async (sql, params) =>
@@ -64,11 +67,13 @@ const connection = (db: Database): Connection => {
     return result;
   };
 
-  return { exec, script, transaction };
+  const settled = async (): Promise<void> => { await last; };
+
+  return { exec, script, transaction, settled };
 };
 
 // one per database, so that all who harness it take turns at transactions
-const harnessed = new WeakMap<Database, Connection>();
+const harnessed = new WeakMap<Database, Harnessing>();
 
 const harness = (db: Database): Connection => {
   const found = harnessed.get(db);
@@ -93,8 +98,15 @@ const harness = (db: Database): Connection => {
   return harnessing;
 };
 
+const close = async (db: Database): Promise<void> => {
+  await harnessed.get(db)?.settled();
+  harnessed.delete(db);
+  db.close();
+};
+
 export const client: Client<Database> = {
   placeholder: '?',
   codecs,
   harness,
+  close,
 };

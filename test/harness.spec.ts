@@ -1,17 +1,20 @@
 import { client as betterSqlite3 } from '../src/clients/better-sqlite3.js';
+import { client as bunPostgres } from '../src/clients/bun-postgres.js';
 import { client as bunSqlite } from '../src/clients/bun-sqlite.js';
 import { dialect as postgres } from '../src/dialects/postgres.js';
 import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { describe, expect, test } from 'bun:test';
 import { client as pg } from '../src/clients/pg.js';
-import { defineDatabase, from, t, table } from './orm.js';
+import { type HarnessedDatabase, type IDatabase, defineDatabase, from, t, table } from './orm.js';
 import { Date } from '@reasonable-stack/types';
+import { sameType } from './orm.fixture.js';
 import BetterSqlite3 from 'better-sqlite3';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { SQL } from 'bun';
 
 const things = table('things', { id: t('id').integer().primaryKey(), on: t('on').date() });
 
@@ -25,6 +28,63 @@ describe('defineDatabase', () => {
     };
 
     expect(rejected).toBeFunction();
+  });
+});
+
+describe('HarnessedDatabase', () => {
+  test('closes, unlike the transactions it begins', () => {
+    const closes = (db: HarnessedDatabase) => db.transaction(async (tx) => {
+      sameType<typeof tx, IDatabase>();
+      // @ts-expect-error a transaction can't close the connection under it
+      tx.close;
+    });
+
+    sameType<ReturnType<ReturnType<typeof defineDatabase>['harness']>, HarnessedDatabase>();
+    expect(closes).toBeFunction();
+  });
+});
+
+const SERVER = 'postgres://postgres:postgres@localhost:5432/stack_test';
+
+// a handle of each client's, and whether it still works
+const closables = [
+  ['sqlite', sqlite, bunSqlite, () => new Database(':memory:'),
+    async (handle: Database) => { try { handle.query('SELECT 1').get(); return true; } catch { return false; } }],
+  ['better-sqlite3', sqlite, betterSqlite3, () => new BetterSqlite3(':memory:'),
+    async (handle: BetterSqlite3.Database) => handle.open],
+  ['postgres', postgres, bunPostgres, () => new SQL(SERVER),
+    async (handle: SQL) => handle`SELECT 1`.then(() => true, () => false)],
+  ['pg', postgres, pg, () => new Pool({ connectionString: SERVER }),
+    async (handle: Pool) => handle.query('SELECT 1').then(() => true, () => false)],
+] as const;
+
+describe.each(closables)('close [%s]', (_, dialect, client, open, works) => {
+  const harness = (handle: unknown) => defineDatabase({ dialect, client: client as typeof pg, schema: { } }).harness(handle as Pool);
+
+  test('closes the connection it harnessed', async () => {
+    const handle = open();
+    const db = harness(handle);
+    await db.exec('SELECT 1', []);
+
+    await db.close();
+
+    expect(await works(handle as never)).toBe(false);
+  });
+
+  test('lets transactions underway finish first', async () => {
+    const handle = open();
+    const db = harness(handle);
+
+    const underway = db.transaction(async (tx) => {
+      await Bun.sleep(20);
+      return tx.exec('SELECT \'done\' AS v', []);
+    });
+
+    await Bun.sleep(5);
+    await db.close();
+
+    expect(await underway).toEqual([{ v: 'done' }]);
+    expect(await works(handle as never)).toBe(false);
   });
 });
 
@@ -94,7 +154,6 @@ describe.each([
 });
 
 describe('harness [pg]', () => {
-  const SERVER = 'postgres://postgres:postgres@localhost:5432/stack_test';
   const { harness } = defineDatabase({ dialect: postgres, client: pg, schema: { } });
 
   test('handles errors of idle clients, unless someone else does', async () => {
