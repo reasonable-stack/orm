@@ -372,6 +372,18 @@ the database:
 if (tasks.validate(value)) value.status; // value: Task
 ```
 
+`columnsMappingOf()` maps the keys of a table's columns to their names in the
+database, and `ColumnsMapping` is its type:
+
+```ts
+import { type ColumnsMapping, columnsMappingOf } from '@reasonable-stack/orm';
+
+const mapping = columnsMappingOf(users.pick({ id: true, createdAt: true }));
+// → { id: 'id', createdAt: 'created_at' }
+
+type UserColumns = ColumnsMapping<typeof users>; // { id: 'id', …, createdAt: 'created_at' }
+```
+
 `as()` is the same table under an alias, for [joins](#joins). `pick()` and
 `omit()` are the same table, read as some of its columns, for
 [selecting](#picking-columns). A table spreads into its columns

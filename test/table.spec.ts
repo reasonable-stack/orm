@@ -2,7 +2,7 @@ import { type Task, type User, sameType, tasks, users } from './orm.fixture.js';
 import { DateTime, now, z } from '@reasonable-stack/types';
 import { describe, expect, test } from 'bun:test';
 import { randomUUIDv7 } from 'node:crypto';
-import { from, t, table } from './orm.js';
+import { type ColumnsMapping, columnsMappingOf, from, t, table } from './orm.js';
 import { defineType } from '../src/column.js';
 
 const ID = randomUUIDv7();
@@ -86,6 +86,53 @@ describe('table', () => {
 
   test('refuses an embedded field called "parse"', () => {
     expect(() => table('things', { a: t('a').embedsOne({ parse: t('parse').string() }) })).toThrow('"parse" is reserved');
+  });
+});
+
+describe('columnsMappingOf', () => {
+  test('maps the keys of the columns to their names in the database', () => {
+    const mapping = columnsMappingOf(users);
+
+    expect(mapping).toEqual({
+      id: 'id',
+      name: 'name',
+      email: 'email',
+      auth: 'auth',
+      role: 'role',
+      logins: 'logins',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    });
+
+    sameType<typeof mapping, ColumnsMapping<typeof users>>();
+    sameType<ColumnsMapping<typeof users>, {
+      id: 'id',
+      name: 'name',
+      email: 'email',
+      auth: 'auth',
+      role: 'role',
+      logins: 'logins',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    }>();
+  });
+
+  test('maps only the columns picked, or not omitted', () => {
+    const picked = users.pick({ id: true, createdAt: true });
+    const omitted = users.omit({ id: true, name: true, email: true, auth: true, role: true, logins: true });
+
+    expect(columnsMappingOf(picked)).toEqual({ id: 'id', createdAt: 'created_at' });
+    expect(columnsMappingOf(omitted)).toEqual({ createdAt: 'created_at', updatedAt: 'updated_at' });
+
+    sameType<ColumnsMapping<typeof picked>, { id: 'id', createdAt: 'created_at' }>();
+    sameType<ColumnsMapping<typeof omitted>, { createdAt: 'created_at', updatedAt: 'updated_at' }>();
+  });
+
+  test('is the same under an alias', () => {
+    const aliased = users.as('u');
+
+    expect(columnsMappingOf(aliased)).toEqual(columnsMappingOf(users));
+    sameType<ColumnsMapping<typeof aliased>, ColumnsMapping<typeof users>>();
   });
 });
 

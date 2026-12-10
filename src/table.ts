@@ -1,5 +1,5 @@
 import { type ColumnDefs, type Columns, type ColumnsOf, type InferInsert, type InferRow, type SchemaShape, type Shape, defsOf, rowSchemaOf, schemaOf } from './column.js';
-import { type RefTo, type Table, type TableOptions, ALIAS, DEFS, NAME, OPTIONS, refsOf } from './expression.js';
+import { type ColumnsIn, type RefTo, type Table, type TableOptions, ALIAS, DEFS, NAME, OPTIONS, refsOf } from './expression.js';
 import { type Conflict, into } from './insert.js';
 import type { z } from '@reasonable-stack/types';
 import type { IDatabase } from './database.js';
@@ -86,3 +86,10 @@ export const table = <N extends string, S extends Shape>(name: N, shape: S & NoI
 
   return tableOf({ name, alias: name, defs: defsOf(shape), options });
 };
+
+/** The keys of a table's columns, mapped to their names in the database, e.g. `{ createdAt: 'created_at' }`. */
+export type ColumnsMapping<T extends Table> = { [K in keyof ColumnsIn<T> & string]: ColumnsIn<T>[K]['name'] };
+
+/** Maps the keys of a table's columns to their names in the database, e.g. `{ createdAt: 'created_at' }`. */
+export const columnsMappingOf = <T extends Table>(table: T): ColumnsMapping<T> =>
+  Object.fromEntries(Object.keys(table).map(key => [key, table[DEFS][key]!.name])) as ColumnsMapping<T>;
