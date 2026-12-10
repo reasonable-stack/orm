@@ -137,9 +137,9 @@ suite('into', (ctx) => {
   });
 
   test('takes any name', async () => {
-    const weird = table('we"ird ta\'ble', { key: t('sel"ect $1 ?1').string(), doc: t('doc').embedsOne({ key: t('it\'s a key').string() }) });
+    const weird = table('we"ird ta\'ble', { key: t('sel"ect $1 ?1').string(), doc: t('doc').embedsOne({ key: t('$it\'s "a" \\key').string() }) });
     await ctx.db.exec('DROP TABLE IF EXISTS "we""ird ta\'ble"', []);
-    await ctx.db.exec(`CREATE TABLE "we""ird ta'ble" ("sel""ect $1 ?1" TEXT, doc ${ctx.engine === 'postgres' ? 'JSONB' : 'TEXT'})`, []);
+    await ctx.db.exec(`CREATE TABLE "we""ird ta'ble" ("sel""ect $1 ?1" TEXT, doc JSONB)`, []);
 
     expect(await into(weird).values({ key: 'a', doc: { key: 'b' } }).insert(ctx.db)).toEqual([{ key: 'a', doc: { key: 'b' } }]);
     expect(await from(weird).where(weird.key, '=', 'a').select(weird.doc).all(ctx.db)).toEqual([{ key: 'b' }]);

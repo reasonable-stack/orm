@@ -96,7 +96,6 @@ const harness = (pool: Pool): Connection => {
 };
 
 export const client: Client<Pool> = {
-  placeholder: '$',
   codecs,
   harness,
   // waits for the clients that transactions hold to be released

@@ -1,10 +1,10 @@
 import { type Schema, type TableState, createTable, stateOf, statesOf } from './ddl.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import type { Client, Dialect, IDatabase } from './database.js';
+import type { Client, IDatabase } from './database.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { now } from '@reasonable-stack/types';
 import { basename, join } from 'node:path';
-import { fill, literal } from './sql.js';
+import { literal } from './sql.js';
 import { into } from './insert.js';
 import { table } from './table.js';
 import { from } from './query.js';
@@ -17,10 +17,11 @@ export type Migrations = {
   table?: string, // where migrations that were applied are kept track of
 };
 
-// the schema, as of the last migration
-type Snapshot = { dialect: string, tables: TableState[] };
+// the schema, as of the last migration. Those from when there were other
+// databases than postgres tell which they're for
+type Snapshot = { dialect?: string, tables: TableState[] };
 
-type Context = { dialect: Dialect, client: Client, schema: Schema, migrations: Migrations | undefined };
+type Context = { client: Client, schema: Schema, migrations: Migrations | undefined };
 
 const SNAPSHOT = 'schema.json';
 const MIGRATIONS = 'migrations';
@@ -52,23 +53,23 @@ const timestampAfter = (last: string | undefined): number => {
   return Math.max(current, previous + 1);
 };
 
-const readSnapshot = ({ snapshotFile, migrationsDir }: ReturnType<typeof pathsIn>, dialect: Dialect): TableState[] => {
+const readSnapshot = ({ snapshotFile, migrationsDir }: ReturnType<typeof pathsIn>): TableState[] => {
   if (!existsSync(snapshotFile)) {
     return existsSync(migrationsDir) && migrationsIn(migrationsDir).length > 0 ? u.raise(`There are migrations, but no ${SNAPSHOT} to tell what changed since`) : [];
   }
 
   const snapshot: Snapshot = JSON.parse(readFileSync(snapshotFile, 'utf8'));
 
-  return snapshot.dialect === dialect.name ? snapshot.tables : u.raise(`The migrations are for ${snapshot.dialect}, as opposed to ${dialect.name}`);
+  return [undefined, 'postgres'].includes(snapshot.dialect) ? snapshot.tables : u.raise(`The migrations are for ${snapshot.dialect}, as opposed to postgres`);
 };
 
 /** Writes migrations for whatever changed in the schema since the last ones, one per table. */
-export const snapshot = async ({ dialect, client, schema, migrations }: Context): Promise<URL[]> => {
+export const snapshot = async ({ client, schema, migrations }: Context): Promise<URL[]> => {
   const paths = pathsIn(assertMigrations(migrations).dir);
   const { snapshotFile, migrationsDir } = paths;
 
-  const current: Snapshot = { dialect: dialect.name, tables: statesOf(dialect, schema) };
-  const changes = diff(dialect, client, readSnapshot(paths, dialect), schema);
+  const current: Snapshot = { tables: statesOf(schema) };
+  const changes = diff(client, readSnapshot(paths), schema);
   if (changes.length === 0) return [];
 
   mkdirSync(migrationsDir, { recursive: true });
@@ -114,8 +115,8 @@ export const migrate = async ({ migrations }: Context, db: IDatabase): Promise<v
   // whether there was any to run. What's pending is only certain behind the
   // lock, which lasts for as long as the transaction
   const runNext = (): Promise<boolean> => db.transaction(async (tx) => {
-    if (tx.dialect.lock) await tx.exec(fill(tx.dialect.lock, { name: literal(name) }), []);
-    await tx.exec(createTable(tx.dialect, stateOf(tx.dialect, tracker), { ifNotExists: true }), []);
+    await tx.exec(`SELECT pg_advisory_xact_lock(hashtext(${literal(name)}))`, []);
+    await tx.exec(createTable(stateOf(tracker), { ifNotExists: true }), []);
 
     const applied = await from(tracker).select(tracker.id).all(tx);
     const next = ids.find(id => !applied.includes(id));

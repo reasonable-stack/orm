@@ -1,13 +1,12 @@
 # @reasonable-stack/orm
 
-A reasonably good ORM for SQL databases on TypeScript.
+A reasonably good ORM for PostgreSQL on TypeScript.
 
-It's a type-safe query builder for PostgreSQL and SQLite, on Bun or Node, that
-writes its own migrations.
+It's a type-safe query builder for PostgreSQL, on Bun or Node, that writes its
+own migrations.
 
 ```ts
 import { defineDatabase, from, into, t, table } from '@reasonable-stack/orm';
-import { dialect } from '@reasonable-stack/orm/dialects/postgres';
 import { client } from '@reasonable-stack/orm/clients/pg';
 import { Pool } from 'pg';
 
@@ -18,7 +17,7 @@ const users = table('users', {
   createdAt: t('created_at').timestamp().generated({ on: 'insert' }),
 });
 
-const { harness } = defineDatabase({ dialect, client, schema: { users } });
+const { harness } = defineDatabase({ client, schema: { users } });
 const db = harness(new Pool({ connectionString: 'postgres://localhost:5432/app' }));
 
 await into(users)
@@ -70,15 +69,13 @@ const jane = await from(users)
 bun add @reasonable-stack/orm
 ```
 
-Then pick a client for your database and runtime, which is what talks to the
-database's driver. Drivers that aren't built into Bun need their own package:
+Then pick a client for your runtime, which is what talks to the database's
+driver. Drivers that aren't built into Bun need their own package:
 
-| database   | client                                         | harnesses                      | runs on   | needs                    |
-| :--------- | :--------------------------------------------- | :----------------------------- | :-------- | :----------------------- |
-| PostgreSQL | `@reasonable-stack/orm/clients/bun-postgres`   | `SQL` of `bun`                 | Bun       |                          |
-| PostgreSQL | `@reasonable-stack/orm/clients/pg`             | `Pool` of `pg`                 | Node, Bun | `bun add pg`             |
-| SQLite     | `@reasonable-stack/orm/clients/bun-sqlite`     | `Database` of `bun:sqlite`     | Bun       |                          |
-| SQLite     | `@reasonable-stack/orm/clients/better-sqlite3` | `Database` of `better-sqlite3` | Node, Bun | `bun add better-sqlite3` |
+| client                                       | harnesses      | runs on   | needs        |
+| :------------------------------------------- | :------------- | :-------- | :----------- |
+| `@reasonable-stack/orm/clients/bun-postgres` | `SQL` of `bun` | Bun       |              |
+| `@reasonable-stack/orm/clients/pg`           | `Pool` of `pg` | Node, Bun | `bun add pg` |
 
 Requires Bun 1.4.4 or later, or Node 22 or later, and TypeScript 6.0 or later
 for the types. Timestamps are read as `DateTime`s, dates as `Date`s and
@@ -89,16 +86,14 @@ which is installed along with it.
 
 ## Connecting
 
-A database is set up once, with the SQL dialect it speaks, the client that
-talks to it, and the tables it has:
+A database is set up once, with the client that talks to it and the tables it
+has:
 
 ```ts
 import { defineDatabase } from '@reasonable-stack/orm';
-import { dialect } from '@reasonable-stack/orm/dialects/postgres';
 import { client } from '@reasonable-stack/orm/clients/pg';
 
 export const { harness, snapshot, migrate } = defineDatabase({
-  dialect,
   client,
   schema: { users, tasks },
   migrations: { dir: new URL('../db/', import.meta.url) }, // see Migrations
@@ -125,31 +120,9 @@ await db.close(); // ends the pool
 Transactions get a database that can't be closed, since the connection under
 them isn't theirs.
 
-Readying a connection changes it, for the ORM to work as it should:
-
-- SQLite has no `base64()` nor `unbase64()` functions, so they're added to it.
-- SQLite waits 5 seconds for other processes to let go of the database, unless
-  it's been told how long to wait already (`PRAGMA busy_timeout`).
-- SQLite writes ahead to a log, so that readers don't wait for writers, nor
-  writers for readers, unless it's been told to journal otherwise
-  (`PRAGMA journal_mode`). It's kept in the database's file, for every process
-  that opens it, and in-memory databases have no such thing.
-- A `pg` pool would crash the process when an idle connection is lost, unless
-  something handles its `'error'` events, so errors are handled when nothing
-  else does.
-
-SQLite has a single connection, so whatever else uses it while an ORM
-transaction is open is part of that transaction.
-
-```ts
-import { Database } from 'bun:sqlite';
-import { dialect } from '@reasonable-stack/orm/dialects/sqlite';
-import { client } from '@reasonable-stack/orm/clients/bun-sqlite';
-
-const { harness } = defineDatabase({ dialect, client, schema: { users, tasks } });
-
-const db = harness(new Database('./app.sqlite'));
-```
+A `pg` pool would crash the process when an idle connection is lost, unless
+something handles its `'error'` events, so readying one handles its errors when
+nothing else does.
 
 Loggers are told of every statement, and of every error, but never of the
 values that go with a statement. A logger is anything with `debug(sql)` and
@@ -204,34 +177,31 @@ properties: `tasks.status` is the `status` column, for queries to use.
 
 ### Column types
 
-| builder                          | TS type                  | postgres           | sqlite                |
-| :------------------------------- | :----------------------- | :----------------- | :-------------------- |
-| `.bigint({ unsigned? })`         | `bigint`                 | `BIGINT`           | `INTEGER`             |
-| `.binary()`                      | `Uint8Array`             | `BYTEA`            | `BLOB`                |
-| `.boolean()`                     | `boolean`                | `BOOLEAN`          | `INTEGER`             |
-| `.citext()`                      | `string`                 | `CITEXT`           | `TEXT COLLATE NOCASE` |
-| `.date()`                        | `Date`                   | `DATE`             | `TEXT`                |
-| `.decimal({ precision, scale })` | `Decimal`                | `NUMERIC(p, s)`    | `REAL`                |
-| `.enum([...values])`             | a union of the values    | `VARCHAR(n)`       | `TEXT`                |
-| `.float()`                       | `number`                 | `DOUBLE PRECISION` | `REAL`                |
-| `.integer({ unsigned? })`        | `number`                 | `INTEGER`          | `INTEGER`             |
-| `.json()`                        | `unknown`, until refined | `JSONB`            | `TEXT`                |
-| `.record()`                      | `Record<string, any>`    | `JSONB`            | `TEXT`                |
-| `.string({ length? })`           | `string`                 | `VARCHAR(length)`  | `TEXT`                |
-| `.text()`                        | `string`                 | `TEXT`             | `TEXT`                |
-| `.timestamp()`                   | `DateTime`               | `TIMESTAMPTZ`      | `INTEGER`             |
-| `.uuidv7()`                      | `string`                 | `UUID`             | `TEXT`                |
-| `.embedsOne({ ... })`            | an object                | `JSONB`            | `TEXT`                |
-| `.embedsMany({ ... })`           | a list of objects        | `JSONB`            | `TEXT`                |
-
-SQLite tables are `STRICT`, so each column only takes values of its type.
+| builder                          | TS type                  | SQL type           |
+| :------------------------------- | :----------------------- | :----------------- |
+| `.bigint({ unsigned? })`         | `bigint`                 | `BIGINT`           |
+| `.binary()`                      | `Uint8Array`             | `BYTEA`            |
+| `.boolean()`                     | `boolean`                | `BOOLEAN`          |
+| `.citext()`                      | `string`                 | `CITEXT`           |
+| `.date()`                        | `Date`                   | `DATE`             |
+| `.decimal({ precision, scale })` | `Decimal`                | `NUMERIC(p, s)`    |
+| `.enum([...values])`             | a union of the values    | `VARCHAR(n)`       |
+| `.float()`                       | `number`                 | `DOUBLE PRECISION` |
+| `.integer({ unsigned? })`        | `number`                 | `INTEGER`          |
+| `.json()`                        | `unknown`, until refined | `JSONB`            |
+| `.record()`                      | `Record<string, any>`    | `JSONB`            |
+| `.string({ length? })`           | `string`                 | `VARCHAR(length)`  |
+| `.text()`                        | `string`                 | `TEXT`             |
+| `.timestamp()`                   | `DateTime`               | `TIMESTAMPTZ`      |
+| `.uuidv7()`                      | `string`                 | `UUID`             |
+| `.embedsOne({ ... })`            | an object                | `JSONB`            |
+| `.embedsMany({ ... })`           | a list of objects        | `JSONB`            |
 
 `.citext()` is text that compares without regard to case, in queries, unique
 keys and indexes alike: `'Jane@Example.com'` equals `'jane@example.com'`, and
-reads back as it was written. On PostgreSQL it comes from the `citext`
-extension, which the schema and migrations create where it's needed. SQLite
-only ignores the case of ASCII letters (`'É'` doesn't equal `'é'`). Embedded
-fields can't be `.citext()`.
+reads back as it was written. It comes from PostgreSQL's `citext` extension,
+which the schema and migrations create where it's needed. Embedded fields can't
+be `.citext()`.
 
 `.string()` holds up to 255 characters, unless given a `length`, and
 `.enum()`'s `n` is its longest value's length. `unsigned` numbers can't go
@@ -239,14 +209,13 @@ below zero, which the database checks too. `.uuidv7()` only takes version 7
 UUIDs, which sort by when they were made.
 
 `.timestamp()` values are `DateTime`s, which are always in UTC, to the
-millisecond, so the database's time zone never matters: SQLite keeps them as
-epoch milliseconds. `.date()` values are `Date`s, which have no time or time
-zone to them.
+millisecond, so the database's time zone never matters. `.date()` values are
+`Date`s, which have no time or time zone to them.
 
 `.decimal()` values are `Decimal`s, which are exact. They're kept at the
 column's `scale` (`12.3` is read back as `12.30` at a scale of 2), and values
 with more decimal places than `scale`, or more digits in all than `precision`,
-are refused. SQLite keeps them as `REAL`s, which are exact up to 15 digits.
+are refused.
 
 ### Modifiers
 
@@ -307,8 +276,7 @@ other column (`tasks.payload.kind`). Those of an `.embedsMany()` column aren't,
 but updates can [`push`](#update) documents onto its list.
 
 Fields are stored under their name in the database (`happened_at`), and can't
-be generated, nor autoincrement. Their names can't start with `$`, nor have
-`"` or `\` in them, and none can be called `parse`.
+be generated, nor autoincrement. None can be called `parse`.
 
 ### Refinements
 
@@ -352,9 +320,9 @@ const tasks = table('tasks', { ... }, {
 
 `columns` are names of columns in the database, or SQL. An index is named after
 its table and columns (`tasks_status_scheduled_to_idx`), unless it's given a
-`name`, and names have to be unique in the whole database. SQLite only has
-B-tree indexes, so it leaves out those `using` anything else. `.unique()`
-columns have a unique index of their own.
+`name`, and names have to be unique in the whole database. `using` picks the
+index's method, e.g. `'gin'`. `.unique()` columns have a unique index of their
+own.
 
 ### Types and schemas
 
@@ -535,8 +503,7 @@ is true when all of its expressions are, and `e.or()` when any is. An empty
 
 Values are checked against their column, like `'nope'` for `tasks.status`, and
 so are operators: `IS null` is only for columns that are nullable, and `LIKE`
-for those that hold text. `ILIKE` ignores case, which on SQLite it only does
-for ASCII letters.
+for those that hold text. `ILIKE` ignores case.
 
 ### Picking columns
 
@@ -710,9 +677,6 @@ throws, which `transaction()` throws again. Everything that's part of it takes
 `tx`, rather than `db`. Transactions inside of others are savepoints: when one
 throws, only what it did is undone, as long as the error is caught.
 
-SQLite has a single connection, so its transactions take turns, even between
-databases that harness the same connection.
-
 
 ## Migrations
 
@@ -722,7 +686,6 @@ keep them in:
 
 ```ts
 const { snapshot, migrate } = defineDatabase({
-  dialect,
   client,
   schema: { users, tasks },
   migrations: { dir: new URL('../db/', import.meta.url) },
@@ -766,8 +729,6 @@ Changes that would lose data are refused:
   default fills in the nulls of a column that stops being nullable.
 - Changing a column's type fails, rather than changes values that don't fit.
 
-SQLite can't alter columns, so its tables are rebuilt and copied over instead.
-
 
 ## Raw SQL
 
@@ -780,8 +741,8 @@ await db.script(`
 `);
 ```
 
-`exec()` runs a statement, with parameters numbered as `$1` on PostgreSQL and
-`?1` on SQLite, and returns its rows as the driver reads them. `script()` runs
+`exec()` runs a statement, with parameters numbered as `$1`, and returns its
+rows as the driver reads them. `script()` runs
 any number of statements, without parameters.
 
 

@@ -33,7 +33,6 @@ const connection = (sql: SQL, transacting = false): Connection => ({
 });
 
 export const client: Client<SQL> = {
-  placeholder: '$',
   codecs,
   harness: (sql) => connection(sql),
   close: (sql) => sql.close(),

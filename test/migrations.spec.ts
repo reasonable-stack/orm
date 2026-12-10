@@ -5,11 +5,10 @@ import { sameType, sample, suite } from './orm.fixture.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Decimal, now } from '@reasonable-stack/types';
 import { basename, dirname, join } from 'node:path';
-import { client } from '../src/clients/bun-sqlite.js';
-import { dialect } from '../src/dialects/sqlite.js';
+import { client } from '../src/clients/bun-postgres.js';
 import { randomUUIDv7 } from 'node:crypto';
-import { Database } from 'bun:sqlite';
 import { tmpdir } from 'node:os';
+import { SQL } from 'bun';
 
 type Definition = Parameters<typeof defineDatabase>[0];
 type Schema = Definition['schema'];
@@ -22,7 +21,7 @@ const TABLES = ['things', 'others', 'people', 'spec_migrations'];
 
 const list = TABLES.slice(0, -1).map(name => `'${name}'`).join(', ');
 
-const postgresCatalog = async (db: IDatabase) => ({
+const catalogOf = async (db: IDatabase) => ({
   columns: await db.exec(`
     SELECT table_name, column_name, data_type, character_maximum_length, numeric_precision, numeric_scale, is_nullable, column_default, is_identity, identity_generation
     FROM information_schema.columns WHERE table_schema = current_schema() AND table_name IN (${list}) ORDER BY table_name, column_name`, []),
@@ -32,24 +31,6 @@ const postgresCatalog = async (db: IDatabase) => ({
   indexes: await db.exec(`
     SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename IN (${list}) ORDER BY 1`, []),
 });
-
-const sqliteCatalog = async (db: IDatabase) => {
-  const tables = await db.exec(`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name IN (${list}) ORDER BY name`, []);
-
-  return {
-    others: await db.exec(`SELECT name FROM sqlite_master WHERE name NOT IN (${list}, 'users', 'tasks', 'samples', 'spec_migrations') AND type = 'table' AND name NOT LIKE 'sqlite_%'`, []),
-    indexes: await db.exec(`SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN (${list}) ORDER BY name`, []),
-    tables: await Promise.all(tables.map(async ({ name, sql }) => ({
-      name,
-      strict: /\) STRICT$/.test(sql as string),
-      autoincrement: /AUTOINCREMENT/.test(sql as string),
-      checks: [...(sql as string).matchAll(/CHECK \([^)]{1,}\)/g)].map(String).toSorted(),
-      columns: (await db.exec(`SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_xinfo('${name}') ORDER BY name`, [])),
-    }))),
-  };
-};
-
-const catalogOf = async (db: IDatabase) => db.dialect.name === 'postgres' ? postgresCatalog(db) : sqliteCatalog(db);
 
 const dropAll = async (db: IDatabase) => {
   for (const name of TABLES) await db.exec(`DROP TABLE IF EXISTS "${name}"`, []);
@@ -81,7 +62,6 @@ suite('migrations', (ctx) => {
   });
 
   const using = (schema: Schema) => defineDatabase({
-    dialect: ctx.db.dialect,
     client: ctx.db.client,
     schema,
     migrations: { dir, table: 'spec_migrations' },
@@ -144,14 +124,13 @@ suite('migrations', (ctx) => {
 
     test('makes types available first, where columns come to be of them', async () => {
       const extended = (urls: URL[]) => contents(urls).map(sql => sql.startsWith('CREATE EXTENSION IF NOT EXISTS citext;\n\n'));
-      const needed = ctx.engine === 'postgres';
       const people = table('people', { id: id(), email: t('email').citext() });
       const retyped = table('things', { id: id(), name: t('name').citext() });
       const added = table('things', { id: id(), name: t('name').citext(), n: t('n').citext().nullable() });
 
-      expect(extended(await using({ things, people }).snapshot())).toEqual([false, needed]);
-      expect(extended(await using({ people, things: retyped }).snapshot())).toEqual([needed]);
-      expect(extended(await using({ people, things: added }).snapshot())).toEqual([needed]);
+      expect(extended(await using({ things, people }).snapshot())).toEqual([false, true]);
+      expect(extended(await using({ people, things: retyped }).snapshot())).toEqual([true]);
+      expect(extended(await using({ people, things: added }).snapshot())).toEqual([true]);
       expect(extended(await using({ things: added, people: table('people', { id: id(), email: t('email').citext(), note: t('note').text().nullable() }) }).snapshot())).toEqual([false]);
     });
 
@@ -202,7 +181,7 @@ suite('migrations', (ctx) => {
 
     test('keeps them in order even when the clock is behind', async () => {
       handwrite('migrations/99981231235959_future.sql', '');
-      handwrite('schema.json', JSON.stringify({ dialect: ctx.engine, tables: [] }));
+      handwrite('schema.json', JSON.stringify({ tables: [] }));
       await using({ things, others }).snapshot();
 
       expect(files()).toEqual(['migrations/99981231235959_future.sql', 'migrations/99981231235960_create_things.sql', 'migrations/99981231235961_create_others.sql', 'schema.json']);
@@ -237,9 +216,16 @@ suite('migrations', (ctx) => {
     });
 
     test('refuses migrations of another database', async () => {
-      handwrite('schema.json', JSON.stringify({ dialect: 'nope', tables: [] }));
+      handwrite('schema.json', JSON.stringify({ dialect: 'sqlite', tables: [] }));
 
-      await expect(using({ things }).snapshot()).rejects.toThrow('nope');
+      await expect(using({ things }).snapshot()).rejects.toThrow('sqlite');
+    });
+
+    test('goes on from a snapshot that tells it\'s for postgres', async () => {
+      handwrite('schema.json', JSON.stringify({ dialect: 'postgres', tables: [] }));
+      await using({ things }).snapshot();
+
+      expect(JSON.parse(readFileSync(join(fileURLToPath(dir), 'schema.json'), 'utf8'))).not.toHaveProperty('dialect');
     });
   });
 
@@ -343,7 +329,7 @@ CREATE TABLE things (name TEXT);
     test('names its table as told, or else after what it is', async () => {
       handwrite('migrations/1_a.sql', '');
       await ctx.db.exec('DROP TABLE IF EXISTS schema_migrations', []);
-      await defineDatabase({ dialect: ctx.db.dialect, client: ctx.db.client, schema: { }, migrations: { dir } }).migrate(ctx.db);
+      await defineDatabase({ client: ctx.db.client, schema: { }, migrations: { dir } }).migrate(ctx.db);
 
       expect(await rows('schema_migrations')).toHaveLength(1);
       await ctx.db.exec('DROP TABLE schema_migrations', []);
@@ -420,8 +406,7 @@ CREATE TABLE things (name TEXT);
     test('a length that values don\'t fit in fails, rather than cut them', async () => {
       await migrateTo({ things });
       await into(things).values({ id: 1, name: 'a name' }).insert(ctx.db);
-      // sqlite has no lengths
-      await migrateTo({ things: table('things', { id: id(), name: t('name').string({ length: 3 }) }) }).catch(() => { });
+      await expect(migrateTo({ things: table('things', { id: id(), name: t('name').string({ length: 3 }) }) })).rejects.toThrow();
 
       expect(await rows('things')).toMatchObject([{ name: 'a name' }]);
     });
@@ -570,10 +555,11 @@ CREATE TABLE things (name TEXT);
 
 describe('defineDatabase', () => {
   test('refuses migrations without a directory for them', async () => {
-    const { harness, snapshot, migrate } = defineDatabase({ dialect, client, schema: { things } });
-    const db = harness(new Database(':memory:'));
+    const { harness, snapshot, migrate } = defineDatabase({ client, schema: { things } });
+    const db = harness(new SQL('postgres://postgres:postgres@localhost:5432/stack_test'));
 
     await expect(snapshot()).rejects.toThrow('migrations');
     await expect(migrate(db)).rejects.toThrow('migrations');
+    await db.close();
   });
 });

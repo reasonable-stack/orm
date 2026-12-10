@@ -81,8 +81,8 @@ describe('table', () => {
     expect(() => table('things', { a: t('a').embedsOne({ b: t('b').citext() }) })).toThrow('"b"');
   });
 
-  test.each(['$name', 'na"me', 'na\\me'])('refuses an embedded field named %p', (name) => {
-    expect(() => table('things', { a: t('a').embedsOne({ b: t(name).string() }) })).toThrow('can\'t be the name');
+  test.each(['$name', 'na"me', 'na\\me'])('takes an embedded field named %p', (name) => {
+    expect(() => table('things', { a: t('a').embedsOne({ b: t(name).string() }) })).not.toThrow();
   });
 
   test('refuses an embedded field called "parse"', () => {

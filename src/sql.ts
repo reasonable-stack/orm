@@ -72,6 +72,32 @@ export const literal = (text: string): string => `'${text.replaceAll('\'', '\'\'
 export const fill = (template: string, parts: Record<string, string>): string =>
   template.replace(/\{(\w{1,})\}/g, (placeholder, name: string) => parts[name] ?? placeholder);
 
+// parameters of types postgres needs to be told of
+const PARAMS: Partial<Record<Primitive, string>> = {
+  JSON: '{value}::text::jsonb',
+};
+
+// turns text out of a JSON document into a value like a column's
+const EXTRACT: Partial<Record<Primitive, string>> = {
+  BIGINT:    '{value}::bigint',
+  BINARY:    "decode({value}, 'base64')",
+  BOOLEAN:   '{value}::boolean',
+  DATE:      '{value}::date',
+  DECIMAL:   '{value}::numeric',
+  FLOAT:     '{value}::double precision',
+  INTEGER:   '{value}::bigint',
+  TIMESTAMP: '{value}::timestamptz',
+  UUID:      '{value}::uuid',
+};
+
+// turns a column's value into what its type embeds in JSON documents
+const EMBED: Partial<Record<Primitive, string>> = {
+  BIGINT:    '{value}::text',
+  BINARY:    "translate(encode({value}, 'base64'), E'\\n', '')",
+  DECIMAL:   '{value}::text',
+  TIMESTAMP: `to_char({value} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+};
+
 // renders SQL, collecting its parameters along the way
 export class Sql {
   constructor(private readonly db: IDatabase,
@@ -98,15 +124,16 @@ export class Sql {
 
   param(value: unknown, primitive?: Primitive): string {
     this.params.push(value);
-    const param = `${this.db.client.placeholder}${this.params.length}`;
+    const param = `$${this.params.length}`;
 
-    return fill(primitive && this.db.dialect.params[primitive] || '{value}', { value: param });
+    return fill(primitive && PARAMS[primitive] || '{value}', { value: param });
   }
 
   append(column: string, item: unknown): string {
     const { JSON } = this.db.client.codecs;
 
-    return fill(this.db.dialect.append, { column, item: this.param(JSON.encode(item), 'JSON') });
+    // a list that's null is as good as an empty one
+    return `COALESCE(${column}, '[]'::jsonb) || ${this.param(JSON.encode(item), 'JSON')}`;
   }
 
   all(nodes: Node[]): string {
@@ -132,13 +159,12 @@ export class Sql {
     const parents = path.slice(0, -1).map(field => ` -> ${literal(field.name)}`).join('');
     const value = `(${column}${parents} ${leaf.primitive === 'JSON' ? '->' : '->>'} ${literal(leaf.name)})`;
 
-    return fill(this.db.dialect.extract[leaf.primitive] ?? '{value}', { value });
+    return fill(EXTRACT[leaf.primitive] ?? '{value}', { value });
   }
 
   private compare({ lhs, op, rhs }: Extract<Node, { kind: 'compare' }>): string {
     const left = this.node(lhs);
-    const operator = this.db.dialect.operators[op] ?? op;
-    if (rhs.kind !== 'value') return `${left} ${operator} ${this.node(rhs)}`;
+    if (rhs.kind !== 'value') return `${left} ${op} ${this.node(rhs)}`;
 
     const col = columnLike(lhs);
     const param = (value: unknown) => col ? this.value(col, value) : this.param(value);
@@ -146,18 +172,18 @@ export class Sql {
     switch (op) {
       case 'IS':
       case 'IS NOT':
-        return `${left} ${operator} ${String(rhs.value).toUpperCase()}`;
+        return `${left} ${op} ${String(rhs.value).toUpperCase()}`;
       // an empty list isn't valid SQL, though there's still an answer to it
       case 'IN':
       case 'NOT IN':
         return (rhs.value as unknown[]).length === 0
           ? op === 'IN' ? 'FALSE' : 'TRUE'
-          : `${left} ${operator} (${(rhs.value as unknown[]).map(param).join(', ')})`;
+          : `${left} ${op} (${(rhs.value as unknown[]).map(param).join(', ')})`;
       case 'BETWEEN':
       case 'NOT BETWEEN':
-        return `${left} ${operator} ${(rhs.value as unknown[]).map(param).join(' AND ')}`;
+        return `${left} ${op} ${(rhs.value as unknown[]).map(param).join(' AND ')}`;
       default:
-        return `${left} ${operator} ${param(rhs.value)}`;
+        return `${left} ${op} ${param(rhs.value)}`;
     }
   }
 
@@ -176,11 +202,12 @@ export class Sql {
   private collect({ fields, filter }: Extract<Node, { kind: 'collect' }>): string {
     const entries = fields.map(([key, ref]) => `${literal(key)}, ${this.embed(ref)}`).join(', ');
 
-    return fill(this.db.dialect.collect, { entries, filter: filter ? this.node(filter) : 'TRUE' });
+    // a JSON list with an object per row for which the filter is true
+    return `COALESCE(jsonb_agg(jsonb_build_object(${entries})) FILTER (WHERE ${filter ? this.node(filter) : 'TRUE'}), '[]'::jsonb)`;
   }
 
   private embed(ref: Ref): string {
-    return fill(this.db.dialect.embed[leafOf(ref).primitive] ?? '{value}', { value: this.ref(ref) });
+    return fill(EMBED[leafOf(ref).primitive] ?? '{value}', { value: this.ref(ref) });
   }
 }
 

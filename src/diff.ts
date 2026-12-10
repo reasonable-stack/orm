@@ -1,5 +1,5 @@
-import { type ColumnState, type Schema, type TableState, createTable, extensionsOf, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
-import type { Client, Dialect } from './database.js';
+import { type ColumnState, type Schema, type TableState, AUTOINCREMENT, createTable, extensionsOf, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
+import type { Client } from './database.js';
 import { type Table, DEFS } from './expression.js';
 import { encode, literal, quote } from './sql.js';
 import type { ColumnDef } from './column.js';
@@ -29,10 +29,10 @@ const literalOf = (value: unknown): string | undefined => {
 const backfillOf = (client: Client, col: ColumnDef): string | undefined =>
   col.constant ? literalOf(encode(client, col, col.default!())) : undefined;
 
-const targetOf = (dialect: Dialect, client: Client, table: Table): Target => ({
-  ...stateOf(dialect, table),
+const targetOf = (client: Client, table: Table): Target => ({
+  ...stateOf(table),
   backfills: Object.fromEntries(Object.values(table[DEFS]).map(col => [col.name, backfillOf(client, col)])),
-  extensions: Object.fromEntries(Object.values(table[DEFS]).map(col => [col.name, extensionsOf(dialect, [col])])),
+  extensions: Object.fromEntries(Object.values(table[DEFS]).map(col => [col.name, extensionsOf([col])])),
 });
 
 // what makes the types of the columns available, for those that come to be
@@ -86,11 +86,6 @@ const keyOf   = (table: string): string => `${table}_pkey`;
 
 type ColumnComparison = Comparison<ColumnState, ColumnState>;
 
-const same = (a: ColumnState, b: ColumnState): boolean => a.type === b.type
-  && a.nullable      === b.nullable
-  && a.unsigned      === b.unsigned
-  && a.autoincrement === b.autoincrement;
-
 // in order, since a key's order is what its index is sorted by
 const keysChange = (before: TableState, after: TableState): boolean =>
   !isDeepStrictEqual(keysOf(before.columns), keysOf(after.columns));
@@ -104,7 +99,7 @@ const assertFilled = (table: Target, added: ColumnState[]): void => {
 // ALTERING                                                                   //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-const alterColumn = (dialect: Dialect, table: Target, before: ColumnState, after: ColumnState): string[] => {
+const alterColumn = (table: Target, before: ColumnState, after: ColumnState): string[] => {
   const column = quote(after.name);
   const check = quote(checkOf(table.name, after.name));
   const backfill = table.backfills[after.name];
@@ -121,60 +116,33 @@ const alterColumn = (dialect: Dialect, table: Target, before: ColumnState, after
     ceases('nullable')      && backfill !== undefined && `UPDATE ${quote(table.name)} SET ${column} = ${backfill} WHERE ${column} IS NULL`,
     ceases('nullable')      && alter(table.name, `ALTER COLUMN ${column} SET NOT NULL`),
     becomes('unsigned')     && alter(table.name, `ADD CONSTRAINT ${check} ${unsigned(after.name)}`),
-    becomes('autoincrement') && alter(table.name, `ALTER COLUMN ${column} ADD ${dialect.autoincrement}`),
+    becomes('autoincrement') && alter(table.name, `ALTER COLUMN ${column} ADD ${AUTOINCREMENT}`),
     // counts up from the rows that already exist
     becomes('autoincrement') && `SELECT setval(pg_get_serial_sequence(${literal(quote(table.name))}, ${literal(after.name)}), COALESCE(MAX(${column}), 0) + 1, false) FROM ${quote(table.name)}`,
   ].filter(statement => statement !== false);
 };
 
-const addColumn = (dialect: Dialect, table: Target, col: ColumnState): string[] => {
+const addColumn = (table: Target, col: ColumnState): string[] => {
   const backfill = table.backfills[col.name];
-  if (col.nullable || col.autoincrement) return [alter(table.name, `ADD COLUMN ${renderColumn(dialect, col)}`)];
+  if (col.nullable || col.autoincrement) return [alter(table.name, `ADD COLUMN ${renderColumn(col)}`)];
 
   return [
-    alter(table.name, `ADD COLUMN ${renderColumn(dialect, col, { value: backfill })}`),
+    alter(table.name, `ADD COLUMN ${renderColumn(col, { value: backfill })}`),
     // only there for the rows that already exist
     alter(table.name, `ALTER COLUMN ${quote(col.name)} DROP DEFAULT`),
   ];
 };
 
-const alterTable = (dialect: Dialect, before: TableState, after: Target, { kept, dropped, added }: ColumnComparison): string[] => {
+const alterTable = (before: TableState, after: Target, { kept, dropped, added }: ColumnComparison): string[] => {
   const rekeyed = keysChange(before, after);
   const keys = keysOf(after.columns);
 
   return [
     ...rekeyed && keysOf(before.columns).length > 0 ? [alter(after.name, `DROP CONSTRAINT ${quote(keyOf(after.name))}`)] : [],
     ...dropped.map(col => alter(after.name, `DROP COLUMN ${quote(col.name)}`)),
-    ...added.flatMap(col => addColumn(dialect, after, col)),
-    ...kept.flatMap(pair => alterColumn(dialect, after, pair.before, pair.after)),
+    ...added.flatMap(col => addColumn(after, col)),
+    ...kept.flatMap(pair => alterColumn(after, pair.before, pair.after)),
     ...rekeyed && keys.length > 0 ? [alter(after.name, `ADD ${primaryKey(keys)}`)] : [],
-  ];
-};
-
-// // // // // // // // // // // // // // // // // // // // // // // // // // //
-// REBUILDING                                                                 //
-// // // // // // // // // // // // // // // // // // // // // // // // // // //
-
-// for databases that can't alter columns
-const rebuildTable = (dialect: Dialect, after: Target, { kept, added }: ColumnComparison): string[] => {
-  const temporary = `${after.name}_rebuilt`;
-
-  const copied = [
-    ...kept.map(pair => {
-      const column = quote(pair.after.name);
-      const backfill = after.backfills[pair.after.name];
-
-      return [column, pair.before.nullable && !pair.after.nullable && backfill !== undefined ? `COALESCE(${column}, ${backfill})` : column];
-    }),
-    // what's left out is null, or counted up
-    ...added.filter(col => !col.nullable && !col.autoincrement).map(col => [quote(col.name), after.backfills[col.name]!]),
-  ];
-
-  return [
-    createTable(dialect, { ...after, name: temporary }),
-    `INSERT INTO ${quote(temporary)} (${copied.map(([column]) => column).join(', ')}) SELECT ${copied.map(([, value]) => value).join(', ')} FROM ${quote(after.name)}`,
-    `DROP TABLE ${quote(after.name)}`,
-    alter(temporary, `RENAME TO ${quote(after.name)}`),
   ];
 };
 
@@ -182,29 +150,23 @@ const rebuildTable = (dialect: Dialect, after: Target, { kept, added }: ColumnCo
 // SCHEMAS                                                                    //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-const changeTable = (dialect: Dialect, before: TableState, after: Target): string[] => {
+const changeTable = (before: TableState, after: Target): string[] => {
   const columns = compare(before.columns, after.columns);
   const { kept, added } = columns;
 
   assertOneWay(`"${after.name}"`, columns);
   assertFilled(after, added);
 
-  const rebuilt = !dialect.alterable && (
-    keysChange(before, after)
-    || kept.some(pair => !same(pair.before, pair.after))
-    || added.some(col => !col.nullable)
-  );
-
   const gone = before.indexes.filter(index => named(after.indexes, index.name)?.sql !== index.sql);
-  const made = after.indexes.filter(index => rebuilt || named(before.indexes, index.name)?.sql !== index.sql);
+  const made = after.indexes.filter(index => named(before.indexes, index.name)?.sql !== index.sql);
 
   // columns that come to be of their type
-  const typed = rebuilt ? after.columns : [...added, ...kept.filter(pair => pair.before.type !== pair.after.type).map(pair => pair.after)];
+  const typed = [...added, ...kept.filter(pair => pair.before.type !== pair.after.type).map(pair => pair.after)];
 
   return [
     ...extensionsFor(after, typed),
     ...gone.map(index => `DROP INDEX ${quote(index.name)}`),
-    ...rebuilt ? rebuildTable(dialect, after, columns) : alterTable(dialect, before, after, columns),
+    ...alterTable(before, after, columns),
     ...made.map(index => index.sql),
   ];
 };
@@ -213,15 +175,15 @@ const changeTable = (dialect: Dialect, before: TableState, after: Target): strin
 type Change = { name: string, statements: string[] };
 
 /** The changes that turn a schema into another, one per table. */
-export const diff = (dialect: Dialect, client: Client, before: TableState[], schema: Schema): Change[] => {
-  const after = Object.values(schema).map(table => targetOf(dialect, client, table));
+export const diff = (client: Client, before: TableState[], schema: Schema): Change[] => {
+  const after = Object.values(schema).map(table => targetOf(client, table));
   const tables = compare<TableState, Target>(before, after);
   assertOneWay('The schema', tables);
 
   const changes = [
     ...tables.dropped.map(({ name }) => ({ name: `drop_${name}`, statements: [`DROP TABLE ${quote(name)}`] })),
-    ...tables.kept.map(pair => ({ name: `alter_${pair.after.name}`, statements: changeTable(dialect, pair.before, pair.after) })),
-    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [...extensionsFor(table, table.columns), createTable(dialect, table), ...table.indexes.map(index => index.sql)] })),
+    ...tables.kept.map(pair => ({ name: `alter_${pair.after.name}`, statements: changeTable(pair.before, pair.after) })),
+    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [...extensionsFor(table, table.columns), createTable(table), ...table.indexes.map(index => index.sql)] })),
   ];
 
   return changes.filter(({ statements }) => statements.length > 0);

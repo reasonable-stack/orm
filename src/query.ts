@@ -310,8 +310,8 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
     return this.with({ limit: Math.min(this.query.limit ?? 1, 1) });
   }
 
-  // databases disagree on what to read of a row next to an aggregate: postgres
-  // refuses to, and sqlite picks any row
+  // postgres refuses to read a row next to an aggregate, and is better told
+  // which of the rows' values it is
   private leaves(): Leaf[] {
     const leaves = leavesOf(this.selection);
     if (this.query.groupBy.length > 0 || !leaves.some(({ node }) => aggregates(node))) return leaves;
@@ -348,13 +348,12 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
       + clause('GROUP BY', groupBy.map(node => sql.node(node)).join(', '))
       + clause('HAVING', sql.all(having.map(node => resolveKeys(node, key => this.resolve(key).node))))
       + clause('ORDER BY', orderBy.map(order).join(', '))
-      // sqlite doesn't take an offset without a limit
-      + clause('LIMIT', limit === undefined && offset === undefined ? '' : String(limit ?? Number.MAX_SAFE_INTEGER))
+      + clause('LIMIT', limit === undefined ? '' : String(limit))
       + clause('OFFSET', offset === undefined ? '' : String(offset));
   }
 
-  // databases disagree on what else goes in an update or delete. Better refuse
-  // it than write to more rows than it seems
+  // an update or delete takes little else than a where. Better refuse the rest
+  // than write to more rows than it seems
   private writable(operation: string): Table {
     const { table, joins, groupBy, having, orderBy, selection, limit, offset } = this.query;
     const plain = [...joins, ...groupBy, ...having, ...orderBy].length === 0 && !selection && limit === undefined && offset === undefined;

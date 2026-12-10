@@ -305,15 +305,11 @@ type EmbeddedMany<N extends string, S extends Shape> = Omit<Embedded<N, S>, 'inp
 export const defsOf = (shape: Shape): ColumnDefs =>
   Object.fromEntries(Object.entries(shape).map(([key, column]) => [key, column[DEF]]));
 
-// names that sqlite can't address inside a JSON document as they are
-const ODD = /^\$|["\\]/;
-
 // embedded fields are referenced as properties of their column, next to its
 // `parse`
 const assertEmbeddable = (fields: ColumnDefs): ColumnDefs => {
   for (const [key, field] of Object.entries(fields)) {
     if (key === 'parse')      u.raise('"parse" is reserved, it can\'t be an embedded field');
-    if (ODD.test(field.name)) u.raise(`"${field.name}" can't be the name of an embedded field`);
     if (field.generated)      u.raise(`"${key}" is an embedded field, which can't be generated (give it a default instead)`);
     if (field.autoincrement)  u.raise(`"${key}" is an embedded field, which can't autoincrement`);
     if (field.primitive === 'CITEXT') u.raise(`"${key}" is an embedded field, which can't ignore case (only columns can)`);

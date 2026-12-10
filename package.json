@@ -1,10 +1,10 @@
 {
   "name": "@reasonable-stack/orm",
   "version": "0.7.4",
-  "description": "A reasonably good ORM for SQL databases.",
+  "description": "A reasonably good ORM for Postgres.",
   "author": "Rafael Willians <me@rwillians.com>",
   "license": "MIT",
-  "keywords": ["bun", "node", "orm", "pg", "postgres", "sql", "sqlite"],
+  "keywords": ["bun", "node", "orm", "pg", "postgres", "sql"],
   "publishConfig": {
     "access": "public"
   },
@@ -31,16 +31,6 @@
         "default": "./dist/cjs/index.js"
       }
     },
-    "./clients/better-sqlite3": {
-      "import": {
-        "types": "./dist/esm/clients/better-sqlite3.d.ts",
-        "default": "./dist/esm/clients/better-sqlite3.js"
-      },
-      "require": {
-        "types": "./dist/cjs/clients/better-sqlite3.d.ts",
-        "default": "./dist/cjs/clients/better-sqlite3.js"
-      }
-    },
     "./clients/bun-postgres": {
       "import": {
         "types": "./dist/esm/clients/bun-postgres.d.ts",
@@ -51,16 +41,6 @@
         "default": "./dist/cjs/clients/bun-postgres.js"
       }
     },
-    "./clients/bun-sqlite": {
-      "import": {
-        "types": "./dist/esm/clients/bun-sqlite.d.ts",
-        "default": "./dist/esm/clients/bun-sqlite.js"
-      },
-      "require": {
-        "types": "./dist/cjs/clients/bun-sqlite.d.ts",
-        "default": "./dist/cjs/clients/bun-sqlite.js"
-      }
-    },
     "./clients/pg": {
       "import": {
         "types": "./dist/esm/clients/pg.d.ts",
@@ -69,26 +49,6 @@
       "require": {
         "types": "./dist/cjs/clients/pg.d.ts",
         "default": "./dist/cjs/clients/pg.js"
-      }
-    },
-    "./dialects/postgres": {
-      "import": {
-        "types": "./dist/esm/dialects/postgres.d.ts",
-        "default": "./dist/esm/dialects/postgres.js"
-      },
-      "require": {
-        "types": "./dist/cjs/dialects/postgres.d.ts",
-        "default": "./dist/cjs/dialects/postgres.js"
-      }
-    },
-    "./dialects/sqlite": {
-      "import": {
-        "types": "./dist/esm/dialects/sqlite.d.ts",
-        "default": "./dist/esm/dialects/sqlite.js"
-      },
-      "require": {
-        "types": "./dist/cjs/dialects/sqlite.d.ts",
-        "default": "./dist/cjs/dialects/sqlite.js"
       }
     }
   },
@@ -101,20 +61,16 @@
     "typecheck": "bun check && tsc --noEmit"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
     "@types/bun": "latest",
     "@types/pg": "^8.23.1",
-    "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1"
   },
   "peerDependencies": {
     "@reasonable-stack/types": "^1.0.0",
-    "better-sqlite3": "^13.2.0",
     "pg": "^8.23.1",
     "typescript": ">=6.0.0"
   },
   "peerDependenciesMeta": {
-    "better-sqlite3": { "optional": true },
     "pg": { "optional": true }
   }
 }

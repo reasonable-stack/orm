@@ -1,15 +1,9 @@
 import { type HarnessedDatabase, type IDatabase, defineDatabase, t, table } from '../src/index.js';
-import { client as betterSqlite3 } from '../src/clients/better-sqlite3.js';
 import { Date, DateTime, Decimal, now, z } from '@reasonable-stack/types';
 import { client as bunPostgres } from '../src/clients/bun-postgres.js';
-import { client as bunSqlite } from '../src/clients/bun-sqlite.js';
-import { dialect as postgres } from '../src/dialects/postgres.js';
-import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { afterAll, beforeEach, describe } from 'bun:test';
 import { client as pg } from '../src/clients/pg.js';
 import { randomUUIDv7 } from 'node:crypto';
-import BetterSqlite3 from 'better-sqlite3';
-import { Database } from 'bun:sqlite';
 import { Pool } from 'pg';
 import { SQL } from 'bun';
 
@@ -149,7 +143,6 @@ const createDatabase = async () => {
 type Logger = IDatabase['loggers'][number];
 
 type Engine = {
-  name: 'postgres' | 'sqlite';
   driver: string;
   database: { genSchemaDDL: () => string[] };
   connect: (loggers: Logger[]) => Promise<HarnessedDatabase>;
@@ -157,30 +150,11 @@ type Engine = {
 
 const schema = { users, tasks, samples };
 
-const onSqlite = defineDatabase({ dialect: sqlite, client: bunSqlite, schema });
-const onBetterSqlite3 = defineDatabase({ dialect: sqlite, client: betterSqlite3, schema });
-const onPostgres = defineDatabase({ dialect: postgres, client: bunPostgres, schema });
-const onPg = defineDatabase({ dialect: postgres, client: pg, schema });
+const onPostgres = defineDatabase({ client: bunPostgres, schema });
+const onPg = defineDatabase({ client: pg, schema });
 
 const engines: Engine[] = [
   {
-    name: 'sqlite',
-    driver: 'sqlite',
-    database: onSqlite,
-    connect: async (loggers) => {
-      return onSqlite.harness(new Database(':memory:'), { loggers });
-    },
-  },
-  {
-    name: 'sqlite',
-    driver: 'better-sqlite3',
-    database: onBetterSqlite3,
-    connect: async (loggers) => {
-      return onBetterSqlite3.harness(new BetterSqlite3(':memory:'), { loggers });
-    },
-  },
-  {
-    name: 'postgres',
     driver: 'postgres',
     database: onPostgres,
     connect: async (loggers) => {
@@ -189,7 +163,6 @@ const engines: Engine[] = [
     },
   },
   {
-    name: 'postgres',
     driver: 'pg',
     database: onPg,
     connect: async (loggers) => {
@@ -210,16 +183,15 @@ const empty = async (db: IDatabase) => {
 
 type Context = {
   db: IDatabase;
-  engine: Engine['name'];
   sqls: string[];            // every statement the test ran so far
   errors: (string | Error)[]; // every error logged so far
 };
 
-// runs the suite once per database, emptied before each test
+// runs the suite once per client, emptied before each test
 export const suite = (name: string, fn: (ctx: Context) => void) => {
   for (const engine of engines) {
     describe(`${name} [${engine.driver}]`, () => {
-      const ctx: Context = { db: undefined as never, engine: engine.name, sqls: [], errors: [] };
+      const ctx: Context = { db: undefined as never, sqls: [], errors: [] };
       const logger: Logger = { debug: (sql) => { ctx.sqls.push(sql); }, error: (error) => { ctx.errors.push(error); } };
       let connected: HarnessedDatabase | undefined;
 

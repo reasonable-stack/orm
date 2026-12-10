@@ -1,4 +1,4 @@
-export { type Client, type Codec, type Connection, type Dialect, type HarnessedDatabase, type IDatabase, type ILogger, defineDatabase } from '../src/database.js';
+export { type Client, type Codec, type Connection, type HarnessedDatabase, type IDatabase, type ILogger, defineDatabase } from '../src/database.js';
 export { e } from '../src/expression.js';
 export { type ColumnsMapping, columnsMappingOf, table } from '../src/table.js';
 export { into } from '../src/insert.js';

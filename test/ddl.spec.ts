@@ -1,21 +1,19 @@
-import { type Dialect, type IDatabase, defineDatabase, from, into, t, table } from './orm.js';
-import { dialect as postgres } from '../src/dialects/postgres.js';
+import { type IDatabase, defineDatabase, from, into, t, table } from './orm.js';
+import { client } from '../src/clients/bun-postgres.js';
 import { type Decimal, z } from '@reasonable-stack/types';
-import { dialect as sqlite } from '../src/dialects/sqlite.js';
 import { suite, tasks, users } from './orm.fixture.js';
 import { describe, expect, test } from 'bun:test';
-import { client } from '../src/clients/bun-sqlite.js';
 import { defineType } from '../src/column.js';
 
 type Schema = Parameters<typeof defineDatabase>[0]['schema'];
 
-const ddl = (dialect: Dialect, schema: Schema) => defineDatabase({ dialect, client, schema }).genSchemaDDL();
+const ddl = (schema: Schema) => defineDatabase({ client, schema }).genSchemaDDL();
 
 const anything = { columns: ['n'] };
 
 describe('genSchemaDDL', () => {
-  test('creates tables and indexes on postgres', () => {
-    expect(ddl(postgres, { users, tasks })).toEqual([
+  test('creates tables and indexes', () => {
+    expect(ddl({ users, tasks })).toEqual([
       `CREATE TABLE "users" (
   "id" UUID NOT NULL PRIMARY KEY,
   "name" VARCHAR(64) NOT NULL,
@@ -48,41 +46,8 @@ describe('genSchemaDDL', () => {
     ]);
   });
 
-  test('creates tables and indexes on sqlite', () => {
-    expect(ddl(sqlite, { users, tasks })).toEqual([
-      `CREATE TABLE "users" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "name" TEXT NOT NULL,
-  "email" TEXT NOT NULL,
-  "auth" TEXT,
-  "role" TEXT NOT NULL,
-  "logins" INTEGER NOT NULL CHECK ("logins" >= 0),
-  "created_at" INTEGER NOT NULL,
-  "updated_at" INTEGER NOT NULL
-) STRICT`,
-      'CREATE UNIQUE INDEX "users_email_idx" ON "users" ("email")',
-      `CREATE TABLE "tasks" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "parent_id" TEXT,
-  "status" TEXT NOT NULL,
-  "payload" TEXT NOT NULL,
-  "attempts" INTEGER NOT NULL CHECK ("attempts" >= 0),
-  "max_attempts" INTEGER NOT NULL CHECK ("max_attempts" >= 0),
-  "events" TEXT NOT NULL,
-  "idempotency_key" TEXT,
-  "created_at" INTEGER NOT NULL,
-  "updated_at" INTEGER NOT NULL,
-  "scheduled_to" INTEGER NOT NULL,
-  "last_attempted_at" INTEGER
-) STRICT`,
-      'CREATE INDEX "tasks_parent_id_idx" ON "tasks" ("parent_id") WHERE parent_id IS NOT NULL',
-      'CREATE INDEX "tasks_status_scheduled_to_idx" ON "tasks" ("status", "scheduled_to") WHERE status = \'scheduled\'',
-      'CREATE UNIQUE INDEX "tasks_idempotency_key_idx" ON "tasks" ("idempotency_key") WHERE idempotency_key IS NOT NULL',
-    ]);
-  });
-
   test('creates nothing out of nothing', () => {
-    expect(ddl(postgres, { })).toEqual([]);
+    expect(ddl({ })).toEqual([]);
   });
 
   test('has a type for each primitive', () => {
@@ -101,10 +66,9 @@ describe('genSchemaDDL', () => {
       l: t('l').uuidv7(),
       m: t('m').citext(),
     });
-    const types = (dialect: Dialect) => ddl(dialect, { everything }).find(sql => sql.startsWith('CREATE TABLE'))!.split('\n').slice(1, -1).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
+    const types = () => ddl({ everything }).find(sql => sql.startsWith('CREATE TABLE'))!.split('\n').slice(1, -1).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
 
-    expect(types(postgres)).toEqual(['BIGINT', 'BYTEA', 'BOOLEAN', 'DATE', 'NUMERIC(12, 2)', 'DOUBLE PRECISION', 'INTEGER', 'JSONB', 'VARCHAR(255)', 'TEXT', 'TIMESTAMPTZ', 'UUID', 'CITEXT']);
-    expect(types(sqlite)).toEqual(['INTEGER', 'BLOB', 'INTEGER', 'TEXT', 'REAL', 'REAL', 'INTEGER', 'TEXT', 'TEXT', 'TEXT', 'INTEGER', 'TEXT', 'TEXT COLLATE NOCASE']);
+    expect(types()).toEqual(['BIGINT', 'BYTEA', 'BOOLEAN', 'DATE', 'NUMERIC(12, 2)', 'DOUBLE PRECISION', 'INTEGER', 'JSONB', 'VARCHAR(255)', 'TEXT', 'TIMESTAMPTZ', 'UUID', 'CITEXT']);
   });
 
   test('creates the extensions its types need, once and first', () => {
@@ -112,10 +76,9 @@ describe('genSchemaDDL', () => {
     const names = table('names', { name: t('name').citext() });
     const extensions = (statements: string[]) => statements.filter(sql => sql.startsWith('CREATE EXTENSION'));
 
-    expect(ddl(postgres, { emails, names })[0]).toBe('CREATE EXTENSION IF NOT EXISTS citext');
-    expect(extensions(ddl(postgres, { emails, names }))).toHaveLength(1);
-    expect(extensions(ddl(postgres, { users, tasks }))).toEqual([]);
-    expect(extensions(ddl(sqlite, { emails, names }))).toEqual([]);
+    expect(ddl({ emails, names })[0]).toBe('CREATE EXTENSION IF NOT EXISTS citext');
+    expect(extensions(ddl({ emails, names }))).toHaveLength(1);
+    expect(extensions(ddl({ users, tasks }))).toEqual([]);
   });
 
   test('leaves out options that types don\'t have', () => {
@@ -123,19 +86,19 @@ describe('genSchemaDDL', () => {
     const price = defineType({ primitive: 'DECIMAL', schema: z.coerce.decimal(), features: { }, embed: (value: Decimal) => value.toString() });
     const things = table('things', { slug: slug('slug'), price: price('price') });
 
-    expect(ddl(postgres, { things })).toEqual(['CREATE TABLE "things" (\n  "slug" VARCHAR NOT NULL,\n  "price" NUMERIC NOT NULL\n)']);
+    expect(ddl({ things })).toEqual(['CREATE TABLE "things" (\n  "slug" VARCHAR NOT NULL,\n  "price" NUMERIC NOT NULL\n)']);
   });
 
   test('names tables after themselves, whatever their key or alias', () => {
     const things = table('things', { n: t('n').integer() }, { indexes: [anything] });
 
-    expect(ddl(postgres, { whatever: things.as('alias').pick({ n: true }) })).toEqual(ddl(postgres, { things }));
+    expect(ddl({ whatever: things.as('alias').pick({ n: true }) })).toEqual(ddl({ things }));
   });
 
   test('creates all columns, even when only some are picked', () => {
     const things = table('things', { a: t('a').integer(), b: t('b').integer() });
 
-    expect(ddl(postgres, { things: things.pick({ a: true }) })).toEqual(ddl(postgres, { things }));
+    expect(ddl({ things: things.pick({ a: true }) })).toEqual(ddl({ things }));
   });
 
   test('takes SQL for an index\'s columns', () => {
@@ -143,21 +106,20 @@ describe('genSchemaDDL', () => {
       indexes: [{ columns: ['lower(name)', 'created_at DESC'] }, { columns: ['(lower(name))'] }],
     });
 
-    expect(ddl(postgres, { things })[1]).toBe('CREATE INDEX "things_lower_name_created_at_DESC_idx" ON "things" (lower(name), created_at DESC)');
-    expect(ddl(postgres, { things })[2]).toBe('CREATE INDEX "things_lower_name_idx" ON "things" ((lower(name)))');
+    expect(ddl({ things })[1]).toBe('CREATE INDEX "things_lower_name_created_at_DESC_idx" ON "things" (lower(name), created_at DESC)');
+    expect(ddl({ things })[2]).toBe('CREATE INDEX "things_lower_name_idx" ON "things" ((lower(name)))');
   });
 
   test('takes a name for an index', () => {
     const things = table('things', { n: t('n').integer() }, { indexes: [{ ...anything, name: 'my "idx"' }] });
 
-    expect(ddl(postgres, { things })[1]).toBe('CREATE INDEX "my ""idx""" ON "things" ("n")');
+    expect(ddl({ things })[1]).toBe('CREATE INDEX "my ""idx""" ON "things" ("n")');
   });
 
-  test('takes sqlite\'s own index method', () => {
+  test('takes an index method', () => {
     const things = table('things', { n: t('n').integer() }, { indexes: [{ ...anything, using: 'btree' }] });
 
-    expect(ddl(sqlite, { things })[1]).toBe('CREATE INDEX "things_n_idx" ON "things" ("n")');
-    expect(ddl(postgres, { things })[1]).toBe('CREATE INDEX "things_n_idx" ON "things" USING btree ("n")');
+    expect(ddl({ things })[1]).toBe('CREATE INDEX "things_n_idx" ON "things" USING btree ("n")');
   });
 
   test('refuses two indexes of the same name', () => {
@@ -165,9 +127,9 @@ describe('genSchemaDDL', () => {
     const others = table('others', { n: t('n').integer() }, { indexes: [{ ...anything, name: 'things_n_idx' }] });
     const fixed = table('things', { n: t('n').integer() }, { indexes: [anything, { ...anything, where: 'n > 0', name: 'things_n_positive_idx' }] });
 
-    expect(() => ddl(postgres, { things })).toThrow('"things_n_idx"');
-    expect(() => ddl(postgres, { fixed, others })).toThrow('"things_n_idx"');
-    expect(ddl(postgres, { fixed })).toHaveLength(3);
+    expect(() => ddl({ things })).toThrow('"things_n_idx"');
+    expect(() => ddl({ fixed, others })).toThrow('"things_n_idx"');
+    expect(ddl({ fixed })).toHaveLength(3);
   });
 });
 
@@ -178,7 +140,7 @@ suite('genSchemaDDL, when run', (ctx) => {
 
     const undone = ctx.db.transaction(async (tx) => {
       await before?.(tx);
-      for (const sql of ddl(ctx.db.dialect, schema)) await tx.exec(sql, []);
+      for (const sql of ddl(schema)) await tx.exec(sql, []);
       await fn(tx);
       throw oops;
     });
@@ -203,7 +165,7 @@ suite('genSchemaDDL, when run', (ctx) => {
     const emails = table('emails', { address: t('address').citext().primaryKey(), n: t('n').integer().default(0) });
 
     // undone along with the rest, so that the schema has to create it
-    const uninstalled = async (db: IDatabase) => { if (ctx.engine === 'postgres') await db.exec('DROP EXTENSION IF EXISTS citext', []); };
+    const uninstalled = async (db: IDatabase) => { await db.exec('DROP EXTENSION IF EXISTS citext', []); };
 
     await creating({ emails }, async (db) => {
       await into(emails).values({ address: 'Jane@Example.com' }).insert(db);
