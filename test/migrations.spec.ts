@@ -134,6 +134,32 @@ suite('migrations', (ctx) => {
       expect(extended(await using({ things: added, people: table('people', { id: id(), email: t('email').citext(), note: t('note').text().nullable() }) }).snapshot())).toEqual([false]);
     });
 
+    const searchable = { things: table('things', { id: id(), name: name() }, { searchable: ['name'] }) };
+
+    test('makes columns searchable as they come to be', async () => {
+      await migrateTo({ things });
+
+      expect(contents(await migrateTo(searchable))).toEqual([
+        'CREATE EXTENSION IF NOT EXISTS pg_trgm;\n\nCREATE INDEX "things_name_trgm_idx" ON "things" USING gin ("name" gin_trgm_ops);\n',
+      ]);
+      await expectSameAsFromScratch(searchable);
+    });
+
+    test('makes columns unsearchable as they come to be', async () => {
+      await migrateTo(searchable);
+
+      expect(contents(await migrateTo({ things }))).toEqual(['DROP INDEX "things_name_trgm_idx";\n']);
+      await expectSameAsFromScratch({ things });
+    });
+
+    test('creates searchable tables along with what searches them', async () => {
+      const people = table('people', { id: id(), name: name() }, { searchable: ['name'] });
+      const [created] = contents(await migrateTo({ people }));
+
+      expect(created).toStartWith('CREATE EXTENSION IF NOT EXISTS pg_trgm;\n\nCREATE TABLE "people"');
+      expect(created).toEndWith('CREATE INDEX "people_name_trgm_idx" ON "people" USING gin ("name" gin_trgm_ops);\n');
+    });
+
     test('goes on with many changes', async () => {
       await using({ things, others }).snapshot();
       const people = table('people', { id: id() });

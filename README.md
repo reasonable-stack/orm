@@ -51,6 +51,7 @@ const jane = await from(users)
   - [On conflict](#on-conflict)
 - [Select](#select)
   - [Where](#where)
+  - [Search](#search)
   - [Picking columns](#picking-columns)
   - [Order, limit and offset](#order-limit-and-offset)
 - [Joins](#joins)
@@ -323,7 +324,7 @@ const tasks = table('tasks', { ... }, {
 its table and columns (`tasks_status_scheduled_to_idx`), unless it's given a
 `name`, and names have to be unique in the whole database. `using` picks the
 index's method, e.g. `'gin'`. `.unique()` columns have a unique index of their
-own.
+own, and [searchable](#search) columns a trigram index.
 
 ### Types and schemas
 
@@ -505,6 +506,32 @@ is true when all of its expressions are, and `e.or()` when any is. An empty
 Values are checked against their column, like `'nope'` for `tasks.status`, and
 so are operators: `IS null` is only for columns that are nullable, and `LIKE`
 for those that hold text. `ILIKE` ignores case.
+
+### Search
+
+Tables can be searched by part of their text, the way a typeahead does:
+
+```ts
+const users = table('users', { ... }, { searchable: ['name', 'email'] });
+
+from(users).where(e.search(users, 'jane do'));
+// → users with "jane" and "do" in their name or email, e.g. Jane Doe
+```
+
+`e.search()` splits the text into words, and finds the rows that have each of
+them in one of the `searchable` columns, whatever the case. `%`, `_` and `\`
+are taken as they are. Text without words finds every row, as an empty search
+box would. It's a condition like any other, so it goes in `e.and()`, `e.or()`
+and joins, and searches a table under an alias too.
+
+Only text can be searchable: `string()`, `text()` and `citext()` columns. Each
+gets a trigram index, `<table>_<column>_trgm_idx`, which migrations add and
+drop as columns come and go from `searchable`, along with the `pg_trgm`
+extension they need. Postgres keeps the indexes up to date, whatever writes the
+rows.
+
+Words shorter than 3 letters find what they should, but the indexes help them
+little, as they're made of 3-letter pieces of the text.
 
 ### Picking columns
 

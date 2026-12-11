@@ -1,4 +1,4 @@
-import { type ColumnState, type Schema, type TableState, AUTOINCREMENT, createTable, extensionsOf, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
+import { type ColumnState, type Schema, type TableState, AUTOINCREMENT, createTable, extensionsOf, indexExtensionsOf, keysOf, primaryKey, renderColumn, stateOf, unsigned } from './ddl.js';
 import type { Client } from './database.js';
 import { type Table, DEFS } from './expression.js';
 import { encode, literal, quote } from './sql.js';
@@ -165,6 +165,7 @@ const changeTable = (before: TableState, after: Target): string[] => {
 
   return [
     ...extensionsFor(after, typed),
+    ...indexExtensionsOf(made),
     ...gone.map(index => `DROP INDEX ${quote(index.name)}`),
     ...alterTable(before, after, columns),
     ...made.map(index => index.sql),
@@ -183,7 +184,7 @@ export const diff = (client: Client, before: TableState[], schema: Schema): Chan
   const changes = [
     ...tables.dropped.map(({ name }) => ({ name: `drop_${name}`, statements: [`DROP TABLE ${quote(name)}`] })),
     ...tables.kept.map(pair => ({ name: `alter_${pair.after.name}`, statements: changeTable(pair.before, pair.after) })),
-    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [...extensionsFor(table, table.columns), createTable(table), ...table.indexes.map(index => index.sql)] })),
+    ...tables.added.map(table => ({ name: `create_${table.name}`, statements: [...extensionsFor(table, table.columns), ...indexExtensionsOf(table.indexes), createTable(table), ...table.indexes.map(index => index.sql)] })),
   ];
 
   return changes.filter(({ statements }) => statements.length > 0);

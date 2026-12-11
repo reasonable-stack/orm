@@ -37,7 +37,12 @@ type DefinedTable<N extends string, A extends string, C extends Columns> = Table
   readonly [K in keyof C & string]: RefTo<A, C[K]>;
 };
 
-type Options<S extends Shape> = TableOptions<keyof S & string, ColumnsOf<S>[keyof S]['name']>;
+// text, as opposed to anything that's stored as text
+const TEXTUAL = ['STRING', 'TEXT', 'CITEXT'];
+
+type Textual<S extends Shape> = { [K in keyof S & string]: ColumnsOf<S>[K]['primitive'] extends 'STRING' | 'TEXT' | 'CITEXT' ? K : never }[keyof S & string];
+
+type Options<S extends Shape> = TableOptions<Textual<S>, ColumnsOf<S>[keyof S]['name']>;
 
 type Definition = { name: string, alias: string, defs: ColumnDefs, options: TableOptions };
 
@@ -84,7 +89,11 @@ export const table = <N extends string, S extends Shape>(name: N, shape: S & NoI
   const reserved = RESERVED.find(key => key in shape);
   if (reserved) u.raise(`"${reserved}" is reserved, it can't be a column of "${name}"`);
 
-  return tableOf({ name, alias: name, defs: defsOf(shape), options });
+  const defs = defsOf(shape);
+  const unsearchable = options.searchable?.find(key => !TEXTUAL.includes(defs[key]?.primitive as string));
+  if (unsearchable) u.raise(`"${unsearchable}" can't be searchable, only text can`);
+
+  return tableOf({ name, alias: name, defs, options });
 };
 
 /** The keys of a table's columns, mapped to their names in the database, e.g. `{ createdAt: 'created_at' }`. */

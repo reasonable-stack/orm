@@ -82,7 +82,7 @@ export type Index<N extends string = string> = {
   using?: 'btree' | 'gin' | (string & {}),
 };
 
-// `K` are the keys of the table's columns, and `N` their names
+// `K` are the keys of the table's text columns, and `N` the names of all of them
 export type TableOptions<K extends string = string, N extends string = string> = {
   searchable?: K[],
   indexes?: Index<N>[],
@@ -280,6 +280,42 @@ const presenceOfFields = (fields: [string, Ref][]): Node | undefined => {
 };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
+// SEARCH                                                                     //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+export const searchableOf = (table: Table): [key: string, col: ColumnDef][] =>
+  (table[OPTIONS].searchable ?? []).map(key => [key, table[DEFS][key]!]);
+
+// matched literally, rather than as wildcards
+const escape = (word: string): string => word.replace(/[\\%_]/g, '\\$&');
+
+// case-insensitive text is read as text, which is what its trigram index is of
+const searched = (alias: string, key: string, col: ColumnDef): Node => {
+  const ref: Node = refOf(alias, key, col)[NODE];
+
+  return col.primitive === 'CITEXT' ? { kind: 'fragment', strings: ['', '::text'], args: [ref] } : ref;
+};
+
+// every word is in some searchable column. No words is no reason to leave rows out
+const search = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, boolean | null, never> => {
+  const searchable = searchableOf(table);
+  if (searchable.length === 0) u.raise(`"${table[ALIAS]}" has no searchable columns`);
+
+  const fields = searchable.map(([key, col]) => searched(table[ALIAS], key, col));
+  const words = text.split(/\s{1,}/).filter(word => word !== '');
+
+  return operand({
+    kind: 'logic',
+    op: 'AND',
+    nodes: words.map((word): Node => ({
+      kind: 'logic',
+      op: 'OR',
+      nodes: fields.map((field): Node => ({ kind: 'compare', lhs: field, op: 'ILIKE', rhs: { kind: 'value', value: `%${escape(word)}%` } })),
+    })),
+  });
+};
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
 // FRAGMENTS                                                                  //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
@@ -346,6 +382,7 @@ export const e = Object.assign(comparing, {
   min:   call('MIN') as Extreme,
   sum:   call('SUM') as Sum,
   collect,
+  search,
 });
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //

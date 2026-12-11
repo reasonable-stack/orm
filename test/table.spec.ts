@@ -90,6 +90,12 @@ describe('table', () => {
     expect(() => table('things', { a: t('a').embedsOne({ b: t.string() }) })).toThrow('"b" has no name');
   });
 
+  test('refuses searchable columns that aren\'t text', () => {
+    expect(() => table('things', { n: t('n').integer() }, { searchable: ['n'] as never })).toThrow('"n" can\'t be searchable, only text can');
+    expect(() => table('things', { a: t('a').embedsOne({ b: t('b').string() }) }, { searchable: ['a'] as never })).toThrow('"a" can\'t be searchable, only text can');
+    expect(() => table('things', { a: t('a').string(), b: t('b').text(), c: t('c').citext() }, { searchable: ['a', 'b', 'c'] })).not.toThrow();
+  });
+
   test('refuses an embedded field called "parse"', () => {
     expect(() => table('things', { a: t('a').embedsOne({ parse: t('parse').string() }) })).toThrow('"parse" is reserved');
   });
@@ -323,6 +329,8 @@ describe('defineType', () => {
       table('things', { pick: t('pick').string() });
       // @ts-expect-error not a column of the table
       table('things', { name: t('name').string() }, { searchable: ['nope'] });
+      // @ts-expect-error not text
+      table('things', { n: t('n').integer() }, { searchable: ['n'] });
       // @ts-expect-error autoincrementing types can't be generated
       defineType({ primitive: 'BIGINT', schema: z.bigint(), features: { autoincrement: true, generated: () => 1n }, embed: (value: bigint) => value });
       // @ts-expect-error embeds something the schema doesn't take

@@ -14,6 +14,7 @@ const anything = { columns: ['n'] };
 describe('genSchemaDDL', () => {
   test('creates tables and indexes', () => {
     expect(ddl({ users, tasks })).toEqual([
+      'CREATE EXTENSION IF NOT EXISTS pg_trgm',
       `CREATE TABLE "users" (
   "id" UUID NOT NULL PRIMARY KEY,
   "name" VARCHAR(64) NOT NULL,
@@ -25,6 +26,8 @@ describe('genSchemaDDL', () => {
   "updated_at" TIMESTAMPTZ NOT NULL
 )`,
       'CREATE UNIQUE INDEX "users_email_idx" ON "users" ("email")',
+      'CREATE INDEX "users_name_trgm_idx" ON "users" USING gin ("name" gin_trgm_ops)',
+      'CREATE INDEX "users_email_trgm_idx" ON "users" USING gin ("email" gin_trgm_ops)',
       `CREATE TABLE "tasks" (
   "id" UUID NOT NULL PRIMARY KEY,
   "parent_id" UUID,
@@ -78,7 +81,25 @@ describe('genSchemaDDL', () => {
 
     expect(ddl({ emails, names })[0]).toBe('CREATE EXTENSION IF NOT EXISTS citext');
     expect(extensions(ddl({ emails, names }))).toHaveLength(1);
-    expect(extensions(ddl({ users, tasks }))).toEqual([]);
+    expect(extensions(ddl({ tasks }))).toEqual([]);
+  });
+
+  test('makes searchable columns searchable by trigrams', () => {
+    const people = table('people', {
+      name:   t('full_name').string(),
+      bio:    t('bio').text().nullable(),
+      handle: t('handle').citext(),
+    }, { searchable: ['name', 'bio', 'handle'] });
+
+    expect(ddl({ people }).filter(sql => !sql.startsWith('CREATE TABLE'))).toEqual([
+      'CREATE EXTENSION IF NOT EXISTS citext',
+      'CREATE EXTENSION IF NOT EXISTS pg_trgm',
+      'CREATE INDEX "people_full_name_trgm_idx" ON "people" USING gin ("full_name" gin_trgm_ops)',
+      'CREATE INDEX "people_bio_trgm_idx" ON "people" USING gin ("bio" gin_trgm_ops)',
+      // case-insensitive text is searched as text, which takes the index
+      'CREATE INDEX "people_handle_trgm_idx" ON "people" USING gin (("handle"::text) gin_trgm_ops)',
+    ]);
+    expect(ddl({ people, users }).filter(sql => sql.includes('pg_trgm'))).toHaveLength(1);
   });
 
   test('leaves out options that types don\'t have', () => {
