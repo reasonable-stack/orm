@@ -1,6 +1,9 @@
 import { type IDatabase, defineDatabase, e, from, into, t, table } from './orm.js';
+import { type Table, NAME } from '../src/expression.js';
 import { type User, sameType, suite, tasks, users } from './orm.fixture.js';
 import { beforeEach, expect, test } from 'bun:test';
+
+const handles = table('handles', { id: t('id').integer().primaryKey(), handle: t('handle').citext() }, { searchable: ['handle'] });
 
 const names = (rows: { name: string }[]) => rows.map(row => row.name).toSorted();
 
@@ -23,6 +26,17 @@ suite('search', (ctx) => {
 
     return plans.join('\n');
   });
+
+  // a table of a test's own, dropped once it's done
+  const using = async <T extends Table>(created: T, fn: () => Promise<void>) => {
+    for (const sql of defineDatabase({ client: ctx.db.client, schema: { created } }).genSchemaDDL()) await ctx.db.exec(sql, []);
+
+    try {
+      await fn();
+    } finally {
+      await ctx.db.exec(`DROP TABLE "${created[NAME]}"`, []);
+    }
+  };
 
   beforeEach(async () => {
     await into(users).values([
@@ -107,12 +121,7 @@ suite('search', (ctx) => {
 
   // s9
   test('searches case-insensitive text, with its indexes', async () => {
-    const handles = table('handles', { id: t('id').integer().primaryKey(), handle: t('handle').citext() }, { searchable: ['handle'] });
-    const db = defineDatabase({ client: ctx.db.client, schema: { handles } });
-
-    for (const sql of db.genSchemaDDL()) await ctx.db.exec(sql, []);
-
-    try {
+    await using(handles, async () => {
       await into(handles).values([{ id: 1, handle: 'JaneDoe' }, { id: 2, handle: 'mary_ann' }]).insert(ctx.db);
 
       expect(await from(handles).where(e.search(handles, 'janed')).select(handles.id).all(ctx.db)).toEqual([1]);
@@ -120,14 +129,13 @@ suite('search', (ctx) => {
       const plan = await explain(db => from(handles).where(e.search(handles, 'janed')).all(db));
 
       expect(plan).toContain('handles_handle_trgm_idx');
-    } finally {
-      await ctx.db.exec('DROP TABLE handles', []);
-    }
+    });
   });
 
   // s10
   test('refuses tables with nothing searchable', () => {
     expect(() => e.search(tasks, 'prune')).toThrow('"tasks" has no searchable columns');
+    expect(() => e.similarity(tasks, 'prune')).toThrow('"tasks" has no searchable columns');
   });
 
   // s11
@@ -137,8 +145,84 @@ suite('search', (ctx) => {
       e.search(users.name, 'jane');
       // @ts-expect-error not text
       e.search(users, 42);
+      // @ts-expect-error not a table
+      e.similarity(users.name, 'jane');
+      // @ts-expect-error not text
+      e.similarity(users, 42);
     };
 
     expect(typed).toBeFunction();
+  });
+
+  // s12
+  test('ranks rows by how similar their most similar column is', async () => {
+    await into(users).values([
+      { name: 'Janet Jackson', email: 'janet@corp.io' },
+      { name: 'Jo', email: 'jo@x.io' },
+    ]).insert(ctx.db);
+
+    const ranked = (text: string) => from(users)
+      .where(e.search(users, text))
+      .orderBy(e.desc(e.similarity(users, text)))
+      .select(users.name)
+      .all(ctx.db);
+
+    expect(await ranked('jane')).toEqual(['Jane Doe', 'Janet Jackson']);
+    expect(await ranked('jo')).toEqual(['Jo', 'John Doe']);
+    expect(await ranked('jane do')).toEqual(['Jane Doe']);
+  });
+
+  // s13
+  test('reads how similar as a number, from 0 to 1', async () => {
+    const rows = await from(users)
+      .select({ name: users.name, rank: e.similarity(users, 'mary ann') })
+      .orderBy(users.name)
+      .all(ctx.db);
+    sameType<typeof rows, { name: string, rank: number }[]>();
+
+    expect(rows).toEqual([
+      { name: 'Jane Doe', rank: 0 },
+      { name: 'John Doe', rank: 0 },
+      { name: 'Mary Ann', rank: 1 },
+    ]);
+  });
+
+  // s14
+  test('compares how similar', async () => {
+    const rows = await from(users).where(e.similarity(users, 'jane'), '>', 0.5).all(ctx.db);
+
+    expect(names(rows)).toEqual(['Jane Doe']);
+    // @ts-expect-error not a number
+    from(users).where(e.similarity(users, 'jane'), '>', 'very');
+  });
+
+  // s15
+  test('reads 0 where the columns are null', async () => {
+    const bios = table('bios', { id: t('id').integer().primaryKey(), bio: t('bio').text().nullable() }, { searchable: ['bio'] });
+
+    await using(bios, async () => {
+      await into(bios).values([{ id: 1, bio: null }, { id: 2, bio: 'jane' }]).insert(ctx.db);
+
+      expect(await from(bios).select({ id: bios.id, rank: e.similarity(bios, 'jane') }).orderBy(bios.id).all(ctx.db))
+        .toEqual([{ id: 1, rank: 0 }, { id: 2, rank: 1 }]);
+    });
+  });
+
+  // s16
+  test('ranks case-insensitive text', async () => {
+    await using(handles, async () => {
+      await into(handles).values([{ id: 1, handle: 'JaneDoe' }, { id: 2, handle: 'Jane' }]).insert(ctx.db);
+
+      expect(await from(handles).orderBy(e.desc(e.similarity(handles, 'JANE'))).select(handles.id).all(ctx.db)).toEqual([2, 1]);
+    });
+  });
+
+  // s17
+  test('ranks a table under an alias', async () => {
+    const people = users.as('people');
+
+    expect(await from(people).orderBy(e.desc(e.similarity(people, 'mary'))).select(people.name).limit(1).all(ctx.db)).toEqual(['Mary Ann']);
+    // @ts-expect-error not part of the query
+    expect(() => from(people).orderBy(e.similarity(users, 'mary'))).toThrow('"users.name" isn\'t part of the query');
   });
 });

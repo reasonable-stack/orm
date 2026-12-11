@@ -533,6 +533,24 @@ rows.
 Words shorter than 3 letters find what they should, but the indexes help them
 little, as they're made of 3-letter pieces of the text.
 
+`e.similarity()` tells how similar a row is to the text, from 0 to 1: it's
+`similarity()` of the most similar searchable column, or 0 where they're all
+null. It's a number like any other, to order by, select or compare:
+
+```ts
+from(users)
+  .where(e.search(users, 'jane'))
+  .orderBy(e.desc(e.similarity(users, 'jane')))
+  .limit(10);
+// → Jane Doe (0.56) before Janet Jackson (0.31)
+
+from(users).select({ name: users.name, rank: e.similarity(users, 'jane') });
+// → { name: string, rank: number }[]
+```
+
+Rows that are just as similar come in no particular order, unless there's
+another `orderBy()` after it.
+
 ### Picking columns
 
 Queries read whole rows, unless they're told what to read instead:

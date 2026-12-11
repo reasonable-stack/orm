@@ -1,4 +1,4 @@
-import { type AnyColumn, type ColumnDef, type ColumnDefs, type Columns, type InferRow, type Output, type Props, DEF } from './column.js';
+import { type AnyColumn, type ColumnDef, type ColumnDefs, type Columns, type InferRow, type Output, type Props, DEF, t } from './column.js';
 import type { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import { u } from './utils.js';
 
@@ -296,12 +296,17 @@ const searched = (alias: string, key: string, col: ColumnDef): Node => {
   return col.primitive === 'CITEXT' ? { kind: 'fragment', strings: ['', '::text'], args: [ref] } : ref;
 };
 
+const searchedOf = (table: Table): Node[] => {
+  const searchable = searchableOf(table);
+
+  return searchable.length === 0
+    ? u.raise(`"${table[ALIAS]}" has no searchable columns`)
+    : searchable.map(([key, col]) => searched(table[ALIAS], key, col));
+};
+
 // every word is in some searchable column. No words is no reason to leave rows out
 const search = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, boolean | null, never> => {
-  const searchable = searchableOf(table);
-  if (searchable.length === 0) u.raise(`"${table[ALIAS]}" has no searchable columns`);
-
-  const fields = searchable.map(([key, col]) => searched(table[ALIAS], key, col));
+  const fields = searchedOf(table);
   const words = text.split(/\s{1,}/).filter(word => word !== '');
 
   return operand({
@@ -313,6 +318,19 @@ const search = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, bo
       nodes: fields.map((field): Node => ({ kind: 'compare', lhs: field, op: 'ILIKE', rhs: { kind: 'value', value: `%${escape(word)}%` } })),
     })),
   });
+};
+
+const FLOAT = t.float()[DEF];
+
+// how similar the most similar searchable column is, from 0 to 1. Columns that
+// are null aren't similar at all
+const similarity = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, number, never> => {
+  const fields = searchedOf(table);
+  const value: Value = { kind: 'value', value: text };
+  const calls = fields.map((field): Node => ({ kind: 'fragment', strings: ['similarity(', ', ', ')'], args: [field, value] }));
+  const commas = calls.slice(1).map(() => ', ');
+
+  return operand({ kind: 'fragment', strings: ['COALESCE(GREATEST(', ...commas, '), 0)'], args: calls, col: FLOAT });
 };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
@@ -383,6 +401,7 @@ export const e = Object.assign(comparing, {
   sum:   call('SUM') as Sum,
   collect,
   search,
+  similarity,
 });
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
