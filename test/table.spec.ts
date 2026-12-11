@@ -85,6 +85,11 @@ describe('table', () => {
     expect(() => table('things', { a: t('a').embedsOne({ b: t(name).string() }) })).not.toThrow();
   });
 
+  test('refuses columns and embedded fields without a name', () => {
+    expect(() => table('things', { a: t.string() })).toThrow('"a" has no name');
+    expect(() => table('things', { a: t('a').embedsOne({ b: t.string() }) })).toThrow('"b" has no name');
+  });
+
   test('refuses an embedded field called "parse"', () => {
     expect(() => table('things', { a: t('a').embedsOne({ parse: t('parse').string() }) })).toThrow('"parse" is reserved');
   });

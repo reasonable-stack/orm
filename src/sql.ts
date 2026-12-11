@@ -1,7 +1,7 @@
 import { type Node, type Operand, type Ref, type Table, ALIAS, NAME, NODE, isOperand, isTable, presenceOf } from './expression.js';
 import { type ColumnDef, type Primitive, embed, unembed } from './column.js';
 import type { Client, IDatabase, Row } from './database.js';
-import { Decimal } from '@reasonable-stack/types';
+import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import { u } from './utils.js';
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
@@ -20,10 +20,19 @@ const decode = ({ codecs }: Client, col: ColumnDef, value: unknown): unknown => 
   return col.primitive === 'JSON' ? unembed(col, decoded) : decoded;
 };
 
+// the type of a value that isn't of a column, as far as it can be told
+const primitiveOf = (value: unknown): Primitive | undefined => value instanceof DateTime   ? 'TIMESTAMP'
+                                                             : value instanceof Date       ? 'DATE'
+                                                             : value instanceof Decimal    ? 'DECIMAL'
+                                                             : value instanceof Uint8Array ? 'BINARY'
+                                                             : typeof value === 'bigint'   ? 'BIGINT'
+                                                             :                               undefined;
+
 const leafOf = (ref: Ref): ColumnDef => ref.path.at(-1) ?? ref.col;
 
 // the column a node's values are like, if any
 const columnLike = (node: Node): ColumnDef | undefined => node.kind === 'ref'                        ? leafOf(node)
+                                                        : node.kind === 'fragment'                   ? node.col
                                                         : node.kind === 'call' && node.fn !== 'COUNT' ? columnLike(node.arg)
                                                         :                                               undefined;
 
@@ -43,8 +52,9 @@ const decodeAvg = (col: ColumnDef | undefined, value: any): unknown => value ===
 
 const decodeNode = (client: Client, node: Node, value: any): unknown => {
   switch (node.kind) {
-    case 'ref':     return decode(client, leafOf(node), value);
-    case 'collect': return (client.codecs.JSON.decode(value, { }) as Row[]).map(row => decodeCollected(node.fields, row));
+    case 'ref':      return decode(client, leafOf(node), value);
+    case 'fragment': return node.col ? decode(client, node.col, value) : value;
+    case 'collect':  return (client.codecs.JSON.decode(value, { }) as Row[]).map(row => decodeCollected(node.fields, row));
     case 'call':
       switch (node.fn) {
         case 'COUNT': return Number(value);
@@ -122,6 +132,13 @@ export class Sql {
     return this.param(encode(this.db.client, col, value), col.primitive);
   }
 
+  // a value of no column's, encoded by what it is
+  loose(value: unknown): string {
+    const primitive = primitiveOf(value);
+
+    return primitive ? this.param(this.db.client.codecs[primitive].encode(value), primitive) : this.param(value);
+  }
+
   param(value: unknown, primitive?: Primitive): string {
     this.params.push(value);
     const param = `$${this.params.length}`;
@@ -142,12 +159,13 @@ export class Sql {
 
   node(node: Node): string {
     switch (node.kind) {
-      case 'ref':     return this.ref(node);
-      case 'compare': return this.compare(node);
-      case 'logic':   return this.logic(node);
-      case 'call':    return this.call(node);
-      case 'collect': return this.collect(node);
-      case 'key':     return u.raise(`"${node.key}" is a key of the projection, which doesn't go here`);
+      case 'ref':      return this.ref(node);
+      case 'compare':  return this.compare(node);
+      case 'logic':    return this.logic(node);
+      case 'call':     return this.call(node);
+      case 'collect':  return this.collect(node);
+      case 'fragment': return this.fragment(node);
+      case 'key':      return u.raise(`"${node.key}" is a key of the projection, which doesn't go here`);
     }
   }
 
@@ -167,7 +185,7 @@ export class Sql {
     if (rhs.kind !== 'value') return `${left} ${op} ${this.node(rhs)}`;
 
     const col = columnLike(lhs);
-    const param = (value: unknown) => col ? this.value(col, value) : this.param(value);
+    const param = (value: unknown) => col ? this.value(col, value) : this.loose(value);
 
     switch (op) {
       case 'IS':
@@ -185,6 +203,16 @@ export class Sql {
       default:
         return `${left} ${op} ${param(rhs.value)}`;
     }
+  }
+
+  // read as a whole, whatever SQL it has. So are the comparisons in it, which
+  // are the only nodes that otherwise aren't
+  private fragment({ strings, args }: Extract<Node, { kind: 'fragment' }>): string {
+    const arg = (arg: (typeof args)[number]): string => arg.kind === 'value'   ? this.loose(arg.value)
+                                                      : arg.kind === 'compare' ? `(${this.node(arg)})`
+                                                      :                          this.node(arg);
+
+    return `(${strings.map((text, i) => i === 0 ? text : `${arg(args[i - 1]!)}${text}`).join('')})`;
   }
 
   private logic({ op, nodes }: Extract<Node, { kind: 'logic' }>): string {

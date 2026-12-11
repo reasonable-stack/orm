@@ -55,6 +55,7 @@ const jane = await from(users)
   - [Order, limit and offset](#order-limit-and-offset)
 - [Joins](#joins)
 - [Aggregates](#aggregates)
+- [Fragments](#fragments)
 - [Update](#update)
 - [Delete](#delete)
 - [Transactions](#transactions)
@@ -621,6 +622,48 @@ const families = await from(parent)
   .all(db);
 // → (Task & { children: Task[], failed: number })[]
 ```
+
+
+## Fragments
+
+For SQL the builder doesn't have, `` f`...` `` writes it as is. Columns and
+expressions in it render as SQL, and any other value is a parameter, so values
+are never pasted into the SQL:
+
+```ts
+import { e, f, t } from '@reasonable-stack/orm';
+
+const born = await from(students)
+  .where(e.and([
+    e(students.schoolId, '=', schoolId),
+    e(f`EXTRACT(MONTH FROM ${students.birthday}) = ${month}`),
+    e(f`EXTRACT(DAY FROM ${students.birthday}) = ${day}`),
+  ]))
+  .all(db);
+
+const ages = await from(students)
+  .select({
+    name: students.name,
+    age:  f`date_part('year', age(${students.birthday}))`.as(t.integer()),
+  })
+  .orderBy(e.desc(f`age(${students.birthday})`))
+  .all(db);
+// → { name: string, age: number }[]
+```
+
+A fragment goes anywhere a column does: `select()`, `orderBy()`, `groupBy()`,
+and in other fragments. `e()` makes a condition of one, for `where()`,
+`having()`, joins and `filter()`. It's read in parentheses, so that SQL like
+`a OR b` can't spill into what's around it.
+
+What a fragment reads is `unknown`, as the driver reads it, unless `.as()` is
+given a type: then it's read like a column of that type would be, e.g. `Date`
+for `t.date()`, and compared with values of its type. `t` takes no name there,
+and the type takes `.nullable()`, `t.enum()` and `.refine()` all the same. Like
+the columns in it, a fragment reads `null` when a join leaves out their rows.
+
+Tables can't go in fragments, only their columns. Each column must be part of
+the query, like anywhere else.
 
 
 ## Update

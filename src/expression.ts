@@ -1,4 +1,4 @@
-import type { ColumnDef, ColumnDefs, Columns, InferRow, Output, Props } from './column.js';
+import { type AnyColumn, type ColumnDef, type ColumnDefs, type Columns, type InferRow, type Output, type Props, DEF } from './column.js';
 import type { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import { u } from './utils.js';
 
@@ -20,10 +20,18 @@ export type Ref = { kind: 'ref', alias: string, key: string, col: ColumnDef, pat
 // what's selected under a key of the projection
 type Key = { kind: 'key', key: string };
 
+// a value that's given, as opposed to read
+type Value = { kind: 'value', value: unknown };
+
+// SQL as written, with nodes and values in between. What it reads is of the
+// column's type, when there's one
+type Fragment = { kind: 'fragment', strings: string[], args: (Node | Value)[], col?: ColumnDef };
+
 export type Node =
   | Ref
   | Key
-  | { kind: 'compare', lhs: Node, op: Op, rhs: Node | { kind: 'value', value: unknown } }
+  | Fragment
+  | { kind: 'compare', lhs: Node, op: Op, rhs: Node | Value }
   | { kind: 'logic', op: 'AND' | 'OR', nodes: Node[] }
   | { kind: 'call', fn: Fn, arg: Node, filter?: Node }
   | { kind: 'collect', fields: [key: string, ref: Ref][], filter?: Node };
@@ -199,9 +207,15 @@ export type ConditionArgs = [condition: Operand] | [lhs: Operand | string, op: O
 
 export const conditionOf = (args: ConditionArgs): Node => args.length === 1 ? args[0][NODE] : compare(...args);
 
+// only operands that read booleans, or whatever they please, are conditions
+type Conditional<O extends Operand> = unknown extends ValueOf<O> ? unknown
+                                    : [ValueOf<O>] extends [boolean | null] ? unknown
+                                    : never;
+
 // values and operands are told apart because a single generic for both would
 // lose track of the operand's aliases
 type Compare = {
+  <C extends Operand>(condition: C & Conditional<C>): Operand<AliasesOf<C>, boolean | null, never>,
   <L extends Operand, O extends Op>(lhs: L, op: O, rhs: ValueFor<ValueOf<L>, O>): Operand<AliasesOf<L>, boolean | null, never>,
   <L extends Operand, O extends Comparison, R extends Operand<string, NonNullable<ValueOf<L>> | null>>(lhs: L, op: O, rhs: R): Operand<AliasesOf<L> | AliasesOf<R>, boolean | null, never>,
   <K extends string, O extends Op>(key: K, op: O, rhs: ValueFor<unknown, O>): Operand<KeyAlias<K>, boolean | null, never>,
@@ -266,6 +280,28 @@ const presenceOfFields = (fields: [string, Ref][]): Node | undefined => {
 };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
+// FRAGMENTS                                                                  //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+// once given a column, it reads what the column would. Like the columns it's
+// made of, it reads null when a join leaves out their rows
+type Typed<A extends string, N extends string> = Operand<A, unknown, N> & {
+  as<P extends Props>(column: AnyColumn<P>): Operand<A, Output<P>, N>,
+};
+
+type F = <I extends unknown[]>(strings: TemplateStringsArray, ...args: I) => Typed<AliasesOf<I[number]>, NullsOf<I[number]>>;
+
+const argOf = (arg: unknown): Node | Value => isTable(arg)   ? u.raise(`"${arg[ALIAS]}" is a table, which can't go in a fragment (its columns can)`)
+                                            : isOperand(arg) ? arg[NODE]
+                                            :                  { kind: 'value', value: arg };
+
+export const f: F = (strings: TemplateStringsArray, ...args: unknown[]): any => {
+  const node: Fragment = { kind: 'fragment', strings: [...strings], args: args.map(argOf) };
+
+  return Object.defineProperty(operand(node), 'as', { value: (column: AnyColumn) => operand({ ...node, col: column[DEF] }) });
+};
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
 // ORDERING                                                                   //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
@@ -295,7 +331,9 @@ const order = (direction: Direction): Order => (by: Operand | string): any => ({
 // API                                                                        //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-const comparing: Compare = (lhs: Operand | string, op: Op, rhs: unknown): any => operand(compare(lhs, op, rhs));
+const comparing: Compare = (...args: unknown[]): any => args.length === 1
+  ? operand(isOperand(args[0]) ? args[0][NODE] : u.raise(`${args[0]} isn't a condition`))
+  : operand(compare(...args as [Operand | string, Op, unknown]));
 
 export const e = Object.assign(comparing, {
   and:   logic('AND'),
@@ -316,11 +354,12 @@ export const e = Object.assign(comparing, {
 
 const childrenOf = (node: Node): Node[] => {
   switch (node.kind) {
-    case 'compare': return node.rhs.kind === 'value' ? [node.lhs] : [node.lhs, node.rhs];
-    case 'logic':   return node.nodes;
-    case 'call':    return node.filter ? [node.arg, node.filter] : [node.arg];
-    case 'collect': return [...node.fields.map(([, ref]) => ref), ...node.filter ? [node.filter] : []];
-    default:        return [];
+    case 'compare':  return node.rhs.kind === 'value' ? [node.lhs] : [node.lhs, node.rhs];
+    case 'logic':    return node.nodes;
+    case 'call':     return node.filter ? [node.arg, node.filter] : [node.arg];
+    case 'collect':  return [...node.fields.map(([, ref]) => ref), ...node.filter ? [node.filter] : []];
+    case 'fragment': return node.args.filter((arg): arg is Node => arg.kind !== 'value');
+    default:         return [];
   }
 };
 
@@ -345,9 +384,10 @@ export const readsRows = (node: Node): boolean =>
 // replaces keys of the projection by what they stand for
 export const resolveKeys = (node: Node, resolve: (key: string) => Node): Node => {
   switch (node.kind) {
-    case 'key':     return resolve(node.key);
-    case 'logic':   return { ...node, nodes: node.nodes.map(child => resolveKeys(child, resolve)) };
-    case 'compare': return { ...node, lhs: resolveKeys(node.lhs, resolve), rhs: node.rhs.kind === 'value' ? node.rhs : resolveKeys(node.rhs, resolve) };
-    default:        return node;
+    case 'key':      return resolve(node.key);
+    case 'logic':    return { ...node, nodes: node.nodes.map(child => resolveKeys(child, resolve)) };
+    case 'compare':  return { ...node, lhs: resolveKeys(node.lhs, resolve), rhs: node.rhs.kind === 'value' ? node.rhs : resolveKeys(node.rhs, resolve) };
+    case 'fragment': return { ...node, args: node.args.map(arg => arg.kind === 'value' ? arg : resolveKeys(arg, resolve)) };
+    default:         return node;
   }
 };

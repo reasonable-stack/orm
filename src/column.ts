@@ -88,7 +88,7 @@ export type Props = {
 
 export type Columns = { [key: string]: Props };
 
-type AnyColumn = { readonly [DEF]: ColumnDef, readonly [PROPS]: Props };
+export type AnyColumn<P extends Props = Props> = { readonly [DEF]: ColumnDef, readonly [PROPS]: P };
 
 export type Shape = { [key: string]: AnyColumn };
 export type ColumnsOf<S extends Shape> = { [K in keyof S]: S[K][typeof PROPS] };
@@ -302,8 +302,11 @@ type EmbeddedMany<N extends string, S extends Shape> = Omit<Embedded<N, S>, 'inp
   many: true,
 };
 
-export const defsOf = (shape: Shape): ColumnDefs =>
-  Object.fromEntries(Object.entries(shape).map(([key, column]) => [key, column[DEF]]));
+// columns of tables and embedded fields are stored under their names, which
+// only the columns of fragments go without
+export const defsOf = (shape: Shape): ColumnDefs => Object.fromEntries(Object.entries(shape).map(([key, column]) => column[DEF].name === ''
+  ? u.raise(`"${key}" has no name, which columns of tables and embedded fields need, e.g. t('${key}')`)
+  : [key, column[DEF]]));
 
 // embedded fields are referenced as properties of their column, next to its
 // `parse`
@@ -331,7 +334,7 @@ const embeds = (name: string, shape: Shape, many?: true) => {
 
 type Values = readonly [string, ...string[]];
 
-export const t = <N extends string>(name: N) => ({
+const named = <N extends string>(name: N) => ({
   bigint:    (options: { unsigned?: boolean } = { }) => bigint(name, options),
   binary:    () => binary(name),
   boolean:   () => boolean(name),
@@ -352,6 +355,10 @@ export const t = <N extends string>(name: N) => ({
   embedsOne:  <S extends Shape>(shape: S): Column<Embedded<N, S>>     => embeds(name, shape),
   embedsMany: <S extends Shape>(shape: S): Column<EmbeddedMany<N, S>> => embeds(name, shape, true),
 });
+
+// `t('name')` for the columns of tables, and `t` alone for the type of what a
+// fragment reads, which has no name
+export const t = Object.assign(named, named(''));
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 // INFERENCE                                                                  //
