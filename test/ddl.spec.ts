@@ -14,7 +14,6 @@ const anything = { columns: ['n'] };
 describe('genSchemaDDL', () => {
   test('creates tables and indexes', () => {
     expect(ddl({ users, tasks })).toEqual([
-      'CREATE EXTENSION IF NOT EXISTS pg_trgm',
       `CREATE TABLE "users" (
   "id" UUID NOT NULL PRIMARY KEY,
   "name" VARCHAR(64) NOT NULL,
@@ -23,11 +22,11 @@ describe('genSchemaDDL', () => {
   "role" VARCHAR(5) NOT NULL,
   "logins" INTEGER NOT NULL CHECK ("logins" >= 0),
   "created_at" TIMESTAMPTZ NOT NULL,
-  "updated_at" TIMESTAMPTZ NOT NULL
+  "updated_at" TIMESTAMPTZ NOT NULL,
+  "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', COALESCE("name", '')) || to_tsvector('english', COALESCE("email", ''))) STORED
 )`,
       'CREATE UNIQUE INDEX "users_email_idx" ON "users" ("email")',
-      'CREATE INDEX "users_name_trgm_idx" ON "users" USING gin ("name" gin_trgm_ops)',
-      'CREATE INDEX "users_email_trgm_idx" ON "users" USING gin ("email" gin_trgm_ops)',
+      'CREATE INDEX "users_searchable_idx" ON "users" USING gin ("searchable")',
       `CREATE TABLE "tasks" (
   "id" UUID NOT NULL PRIMARY KEY,
   "parent_id" UUID,
@@ -84,22 +83,29 @@ describe('genSchemaDDL', () => {
     expect(extensions(ddl({ tasks }))).toEqual([]);
   });
 
-  test('makes searchable columns searchable by trigrams', () => {
+  test('keeps the words of searchable columns in a column of their own, which it indexes', () => {
     const people = table('people', {
       name:   t('full_name').string(),
       bio:    t('bio').text().nullable(),
       handle: t('handle').citext(),
-    }, { searchable: ['name', 'bio', 'handle'] });
+    }, { searchable: { language: 'simple', columns: ['name', 'bio', 'handle'] } });
 
-    expect(ddl({ people }).filter(sql => !sql.startsWith('CREATE TABLE'))).toEqual([
+    expect(ddl({ people })).toEqual([
       'CREATE EXTENSION IF NOT EXISTS citext',
-      'CREATE EXTENSION IF NOT EXISTS pg_trgm',
-      'CREATE INDEX "people_full_name_trgm_idx" ON "people" USING gin ("full_name" gin_trgm_ops)',
-      'CREATE INDEX "people_bio_trgm_idx" ON "people" USING gin ("bio" gin_trgm_ops)',
-      // case-insensitive text is searched as text, which takes the index
-      'CREATE INDEX "people_handle_trgm_idx" ON "people" USING gin (("handle"::text) gin_trgm_ops)',
+      `CREATE TABLE "people" (
+  "full_name" VARCHAR(255) NOT NULL,
+  "bio" TEXT,
+  "handle" CITEXT NOT NULL,
+  "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', COALESCE("full_name", '')) || to_tsvector('simple', COALESCE("bio", '')) || to_tsvector('simple', COALESCE("handle"::text, ''))) STORED
+)`,
+      'CREATE INDEX "people_searchable_idx" ON "people" USING gin ("searchable")',
     ]);
-    expect(ddl({ people, users }).filter(sql => sql.includes('pg_trgm'))).toHaveLength(1);
+  });
+
+  test('still makes trigram indexes available', () => {
+    const people = table('people', { name: t('name').string() }, { indexes: [{ columns: ['name gin_trgm_ops'], using: 'gin' }] });
+
+    expect(ddl({ people })[0]).toBe('CREATE EXTENSION IF NOT EXISTS pg_trgm');
   });
 
   test('leaves out options that types don\'t have', () => {

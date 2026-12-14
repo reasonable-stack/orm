@@ -34,7 +34,7 @@ export const users = table('users', {
   createdAt: t('created_at').timestamp().generated({ on: 'insert' }),
   updatedAt: t('updated_at').timestamp().generated({ on: 'update' }),
 }, {
-  searchable: ['name', 'email'],
+  searchable: { language: 'english', columns: ['name', 'email'] },
   indexes: [
     { columns: ['email'], unique: true },
   ],

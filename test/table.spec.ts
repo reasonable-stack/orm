@@ -91,9 +91,15 @@ describe('table', () => {
   });
 
   test('refuses searchable columns that aren\'t text', () => {
-    expect(() => table('things', { n: t('n').integer() }, { searchable: ['n'] as never })).toThrow('"n" can\'t be searchable, only text can');
-    expect(() => table('things', { a: t('a').embedsOne({ b: t('b').string() }) }, { searchable: ['a'] as never })).toThrow('"a" can\'t be searchable, only text can');
-    expect(() => table('things', { a: t('a').string(), b: t('b').text(), c: t('c').citext() }, { searchable: ['a', 'b', 'c'] })).not.toThrow();
+    expect(() => table('things', { n: t('n').integer() }, { searchable: { language: 'english', columns: ['n'] as never } })).toThrow('"n" can\'t be searchable, only text can');
+    expect(() => table('things', { a: t('a').embedsOne({ b: t('b').string() }) }, { searchable: { language: 'english', columns: ['a'] as never } })).toThrow('"a" can\'t be searchable, only text can');
+    expect(() => table('things', { a: t('a').string(), b: t('b').text(), c: t('c').citext() }, { searchable: { language: 'english', columns: ['a', 'b', 'c'] } })).not.toThrow();
+  });
+
+  test('refuses a column named as what searchable tables keep their words in', () => {
+    expect(() => table('things', { a: t('a').text(), words: t('searchable').text() }, { searchable: { language: 'english', columns: ['a'] } }))
+      .toThrow('"words" is named "searchable", which searchable tables keep the words of their searchable columns in');
+    expect(() => table('things', { words: t('searchable').text() })).not.toThrow();
   });
 
   test('refuses an embedded field called "parse"', () => {
@@ -328,9 +334,13 @@ describe('defineType', () => {
       // @ts-expect-error reserved
       table('things', { pick: t('pick').string() });
       // @ts-expect-error not a column of the table
-      table('things', { name: t('name').string() }, { searchable: ['nope'] });
+      table('things', { name: t('name').string() }, { searchable: { language: 'english', columns: ['nope'] } });
       // @ts-expect-error not text
-      table('things', { n: t('n').integer() }, { searchable: ['n'] });
+      table('things', { n: t('n').integer() }, { searchable: { language: 'english', columns: ['n'] } });
+      // @ts-expect-error no columns to search
+      table('things', { name: t('name').string() }, { searchable: { language: 'english', columns: [] } });
+      // @ts-expect-error no language
+      table('things', { name: t('name').string() }, { searchable: { columns: ['name'] } });
       // @ts-expect-error autoincrementing types can't be generated
       defineType({ primitive: 'BIGINT', schema: z.bigint(), features: { autoincrement: true, generated: () => 1n }, embed: (value: bigint) => value });
       // @ts-expect-error embeds something the schema doesn't take

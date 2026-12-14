@@ -342,7 +342,7 @@ const tasks = table('tasks', { ... }, {
 its table and columns (`tasks_status_scheduled_to_idx`), unless it's given a
 `name`, and names have to be unique in the whole database. `using` picks the
 index's method, e.g. `'gin'`. `.unique()` columns have a unique index of their
-own, and [searchable](#search) columns a trigram index.
+own, and [searchable](#search) tables a GIN index of their words.
 
 ### Types and schemas
 
@@ -527,43 +527,59 @@ for those that hold text. `ILIKE` ignores case.
 
 ### Search
 
-Tables can be searched by part of their text, the way a typeahead does:
+Tables can be searched by the words in their text, the way a search engine
+does, with Postgres' full-text search:
 
 ```ts
-const users = table('users', { ... }, { searchable: ['name', 'email'] });
+const posts = table('posts', { ... }, {
+  searchable: { language: 'english', columns: ['title', 'body'] },
+});
 
-from(users).where(e.search(users, 'jane do'));
-// → users with "jane" and "do" in their name or email, e.g. Jane Doe
+from(posts).where(e.search(posts, 'running shoes -trail'));
+// → posts with "running" and "shoes" in their title or body, but not "trail"
 ```
 
-`e.search()` splits the text into words, and finds the rows that have each of
-them in one of the `searchable` columns, whatever the case. `%`, `_` and `\`
-are taken as they are. Text without words finds every row, as an empty search
-box would. It's a condition like any other, so it goes in `e.and()`, `e.or()`
-and joins, and searches a table under an alias too.
+`e.search()` takes text as a search box would, with
+[`websearch_to_tsquery()`](https://www.postgresql.org/docs/current/textsearch-controls.html#TEXTSEARCH-PARSING-QUERIES),
+which never refuses any:
 
-Only text can be searchable: `string()`, `text()` and `citext()` columns. Each
-gets a trigram index, `<table>_<column>_trgm_idx`, which migrations add and
-drop as columns come and go from `searchable`, along with the `pg_trgm`
-extension they need. Postgres keeps the indexes up to date, whatever writes the
-rows.
+| text             | finds rows with                     |
+| :--------------- | :---------------------------------- |
+| `running shoes`  | both words                          |
+| `"fast runners"` | the words next to each other        |
+| `shoes or boots` | either word                         |
+| `shoes -trail`   | `shoes`, but not `trail`            |
 
-Words shorter than 3 letters find what they should, but the indexes help them
-little, as they're made of 3-letter pieces of the text.
+Words are found by their stem in the table's `language`, whatever the case:
+`run` finds "Running" and "runs", but not part of a word, e.g. `sho` doesn't
+find "shoes". `language` is a text search configuration of Postgres, e.g.
+`'english'`, `'portuguese'`, or `'simple'` for words as they are. Text without
+words, or with only words too common to search (`the`), finds every row, as
+an empty search box would. A phrase can be found across the end of a column and
+the start of the next. It's a condition like any other, so it goes in
+`e.and()`, `e.or()` and joins, and searches a table under an alias too.
 
-`e.similarity()` tells how similar a row is to the text, from 0 to 1: it's
-`similarity()` of the most similar searchable column, or 0 where they're all
-null. It's a number like any other, to order by, select or compare:
+Only text can be searchable: `string()`, `text()` and `citext()` columns. Their
+words are kept in a column of the table's own, `searchable`, which Postgres
+generates, and keeps up to date whatever writes the rows, and which has a GIN
+index, `<table>_searchable_idx`. Queries never read it. Migrations add and drop
+it as tables come and go from searchable, and generate it anew when the
+`language` or `columns` change. No other column can be named `searchable` in a
+searchable table.
+
+`e.similarity()` tells how well a row matches the text, from 0 to 1, by how
+often its words are found in it: it's `ts_rank()`, or 0 where the row doesn't
+match. It's a number like any other, to order by, select or compare:
 
 ```ts
-from(users)
-  .where(e.search(users, 'jane'))
-  .orderBy(e.desc(e.similarity(users, 'jane')))
+from(posts)
+  .where(e.search(posts, 'running shoes'))
+  .orderBy(e.desc(e.similarity(posts, 'running shoes')))
   .limit(10);
-// → Jane Doe (0.56) before Janet Jackson (0.31)
+// → "Trail running shoes / Shoes for running on trails" (0.25) before "Running shoes" (0.09)
 
-from(users).select({ name: users.name, rank: e.similarity(users, 'jane') });
-// → { name: string, rank: number }[]
+from(posts).select({ title: posts.title, rank: e.similarity(posts, 'shoes') });
+// → { title: string, rank: number }[]
 ```
 
 Rows that are just as similar come in no particular order, unless there's

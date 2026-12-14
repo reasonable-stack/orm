@@ -1,5 +1,5 @@
 import { type ColumnDefs, type Columns, type ColumnsOf, type InferInsert, type InferRow, type SchemaShape, type Shape, defsOf, rowSchemaOf, schemaOf } from './column.js';
-import { type ColumnsIn, type RefTo, type Table, type TableOptions, ALIAS, DEFS, NAME, OPTIONS, refsOf } from './expression.js';
+import { type ColumnsIn, type RefTo, type Table, type TableOptions, ALIAS, DEFS, NAME, OPTIONS, SEARCHABLE, refsOf } from './expression.js';
 import { type Conflict, into } from './insert.js';
 import type { z } from '@reasonable-stack/types';
 import type { IDatabase } from './database.js';
@@ -90,8 +90,11 @@ export const table = <N extends string, S extends Shape>(name: N, shape: S & NoI
   if (reserved) u.raise(`"${reserved}" is reserved, it can't be a column of "${name}"`);
 
   const defs = defsOf(shape);
-  const unsearchable = options.searchable?.find(key => !TEXTUAL.includes(defs[key]?.primitive as string));
+  const unsearchable = options.searchable?.columns.find(key => !TEXTUAL.includes(defs[key]?.primitive as string));
   if (unsearchable) u.raise(`"${unsearchable}" can't be searchable, only text can`);
+
+  const taken = options.searchable && Object.keys(defs).find(key => defs[key]!.name === SEARCHABLE.name);
+  if (taken) u.raise(`"${taken}" is named "${SEARCHABLE.name}", which searchable tables keep the words of their searchable columns in`);
 
   return tableOf({ name, alias: name, defs, options });
 };

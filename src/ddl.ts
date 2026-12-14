@@ -1,4 +1,4 @@
-import { type Index, type Table, DEFS, NAME, OPTIONS, searchableOf } from './expression.js';
+import { type Index, type Table, DEFS, NAME, OPTIONS, SEARCHABLE, regconfig, searchableOf } from './expression.js';
 import type { ColumnDef, Primitive } from './column.js';
 import { fill, quote } from './sql.js';
 import { u } from './utils.js';
@@ -20,6 +20,7 @@ export type ColumnState = {
   primaryKey?: true,
   autoincrement?: true,
   unsigned?: true,
+  generated?: string, // the expression Postgres generates it by
 };
 
 // with `{placeholders}` for the column's options
@@ -44,7 +45,7 @@ const EXTENSIONS: Partial<Record<Primitive, string>> = {
   CITEXT: 'CREATE EXTENSION IF NOT EXISTS citext',
 };
 
-// what makes trigram indexes available, which searchable columns have
+// what makes trigram indexes available
 const TRIGRAMS = 'CREATE EXTENSION IF NOT EXISTS pg_trgm';
 
 // by default, as opposed to always: it can be given a value
@@ -69,6 +70,26 @@ const columnState = (col: ColumnDef): ColumnState => ({
   ...col.options.unsigned && { unsigned: true },
 });
 
+// the words of each searchable column, one after another, so that a column
+// that's null leaves the others be. Case-insensitive text is read as text
+const wordsOf = (table: Table): string | undefined => {
+  const searchable = searchableOf(table);
+  if (!searchable) return undefined;
+
+  const language = regconfig(searchable.language);
+  const columns = searchable.columns.map(key => table[DEFS][key]!);
+
+  return columns
+    .map(col => `to_tsvector(${language}, COALESCE(${quote(col.name)}${col.primitive === 'CITEXT' ? '::text' : ''}, ''))`)
+    .join(' || ');
+};
+
+const searchableState = (table: Table): ColumnState[] => {
+  const words = wordsOf(table);
+
+  return words === undefined ? [] : [{ name: SEARCHABLE.name, type: 'TSVECTOR', generated: words }];
+};
+
 const present = (parts: (string | false | undefined)[]): string => parts.filter(Boolean).join(' ');
 
 const indexState = (table: Table, index: Index): IndexState => {
@@ -89,21 +110,17 @@ const indexState = (table: Table, index: Index): IndexState => {
   return { name, sql };
 };
 
-// case-insensitive text is indexed as text, which is what `e.search()` reads
-// it as: trigram indexes are of text alone
-const searchedAs = (col: ColumnDef): string => col.primitive === 'CITEXT' ? `(${quote(col.name)}::text)` : quote(col.name);
-
 // unique columns have an index rather than a constraint, as migrations have
 // always made them
 const indexesOf = (table: Table): Index[] => [
   ...Object.values(table[DEFS]).filter(col => col.unique).map(col => ({ columns: [col.name], unique: true })),
   ...table[OPTIONS].indexes ?? [],
-  ...searchableOf(table).map(([, col]) => ({ name: `${table[NAME]}_${col.name}_trgm_idx`, columns: [`${searchedAs(col)} gin_trgm_ops`], using: 'gin' })),
+  ...searchableOf(table) ? [{ name: `${table[NAME]}_${SEARCHABLE.name}_idx`, columns: [quote(SEARCHABLE.name)], using: 'gin' }] : [],
 ];
 
 export const stateOf = (table: Table): TableState => ({
   name: table[NAME],
-  columns: Object.values(table[DEFS]).map(columnState),
+  columns: [...Object.values(table[DEFS]).map(columnState), ...searchableState(table)],
   indexes: indexesOf(table).map(index => indexState(table, index)),
 });
 
@@ -132,11 +149,12 @@ export const unsigned = (column: string): string => `CHECK (${quote(column)} >= 
 export const renderColumn = (col: ColumnState, { key = false, value }: { key?: boolean, value?: string } = { }): string => present([
   quote(col.name),
   col.type,
-  !col.nullable && 'NOT NULL',
+  !col.nullable && !col.generated && 'NOT NULL',
   key && 'PRIMARY KEY',
   col.autoincrement && AUTOINCREMENT,
   value !== undefined && `DEFAULT ${value}`,
   col.unsigned && unsigned(col.name),
+  col.generated && `GENERATED ALWAYS AS (${col.generated}) STORED`,
 ]);
 
 export const createTable = ({ name, columns }: TableState, { ifNotExists = false } = { }): string => {
@@ -155,7 +173,7 @@ export const extensionsOf = (cols: ColumnDef[]): string[] =>
   [...new Set(cols.flatMap(col => EXTENSIONS[col.primitive] ?? []))];
 
 // what makes indexes available, once each. Those of trigrams are told by their
-// operator class, whether the index is of a searchable column or declared
+// operator class
 export const indexExtensionsOf = (indexes: IndexState[]): string[] =>
   indexes.some(index => /\bgi(n|st)_trgm_ops\b/.test(index.sql)) ? [TRIGRAMS] : [];
 

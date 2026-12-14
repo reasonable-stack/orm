@@ -84,8 +84,14 @@ export type Index<N extends string = string> = {
 
 // `K` are the keys of the table's text columns, and `N` the names of all of them
 export type TableOptions<K extends string = string, N extends string = string> = {
-  searchable?: K[],
+  searchable?: Searchable<K>,
   indexes?: Index<N>[],
+};
+
+/** Columns searched as a whole, by the words in them, in a language Postgres has a text search configuration of. */
+export type Searchable<K extends string = string> = {
+  language: 'simple' | 'english' | (string & {}),
+  columns: [K, ...K[]],
 };
 
 // a table, whose properties are its columns. It's a class because TypeScript
@@ -283,54 +289,46 @@ const presenceOfFields = (fields: [string, Ref][]): Node | undefined => {
 // SEARCH                                                                     //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-export const searchableOf = (table: Table): [key: string, col: ColumnDef][] =>
-  (table[OPTIONS].searchable ?? []).map(key => [key, table[DEFS][key]!]);
+/** The column that searchable tables keep the words of their searchable columns in, which Postgres generates. */
+export const SEARCHABLE = t('searchable').text()[DEF];
 
-// matched literally, rather than as wildcards
-const escape = (word: string): string => word.replace(/[\\%_]/g, '\\$&');
+export const searchableOf = (table: Table): Searchable | undefined => table[OPTIONS].searchable;
 
-// case-insensitive text is read as text, which is what its trigram index is of
-const searched = (alias: string, key: string, col: ColumnDef): Node => {
-  const ref: Node = refOf(alias, key, col)[NODE];
+// a language is the name of a text search configuration, given as a literal
+export const regconfig = (language: string): string => `'${language.replaceAll('\'', '\'\'')}'`;
 
-  return col.primitive === 'CITEXT' ? { kind: 'fragment', strings: ['', '::text'], args: [ref] } : ref;
+const searchedOf = (table: Table, text: string): { words: Node, query: Node } => {
+  const searchable = searchableOf(table) ?? u.raise(`"${table[ALIAS]}" has no searchable columns`);
+
+  return {
+    words: refOf(table[ALIAS], SEARCHABLE.name, SEARCHABLE)[NODE],
+    // the text as a search engine takes it: "quoted phrases", `or`, and `-` for words to leave out
+    query: { kind: 'fragment', strings: [`websearch_to_tsquery(${regconfig(searchable.language)}, `, ')'], args: [{ kind: 'value', value: text }] },
+  };
 };
 
-const searchedOf = (table: Table): Node[] => {
-  const searchable = searchableOf(table);
-
-  return searchable.length === 0
-    ? u.raise(`"${table[ALIAS]}" has no searchable columns`)
-    : searchable.map(([key, col]) => searched(table[ALIAS], key, col));
-};
-
-// every word is in some searchable column. No words is no reason to leave rows out
+// text without words, or only with words too common to search, e.g. "the",
+// finds every row, as an empty search box would
 const search = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, boolean | null, never> => {
-  const fields = searchedOf(table);
-  const words = text.split(/\s{1,}/).filter(word => word !== '');
+  const { words, query } = searchedOf(table, text);
 
-  return operand({
-    kind: 'logic',
-    op: 'AND',
-    nodes: words.map((word): Node => ({
-      kind: 'logic',
-      op: 'OR',
-      nodes: fields.map((field): Node => ({ kind: 'compare', lhs: field, op: 'ILIKE', rhs: { kind: 'value', value: `%${escape(word)}%` } })),
-    })),
-  });
+  return operand({ kind: 'fragment', strings: ['numnode(', ') = 0 OR ', ' @@ ', ''], args: [query, words, query] });
 };
 
 const FLOAT = t.float()[DEF];
 
-// how similar the most similar searchable column is, from 0 to 1. Columns that
-// are null aren't similar at all
+// how well a row matches, from 0 to 1, by how often and close together the
+// words are found in it. Rows that don't match read 0, which `ts_rank()` would
+// only come close to
 const similarity = <T extends Table>(table: T, text: string): Operand<AliasOf<T>, number, never> => {
-  const fields = searchedOf(table);
-  const value: Value = { kind: 'value', value: text };
-  const calls = fields.map((field): Node => ({ kind: 'fragment', strings: ['similarity(', ', ', ')'], args: [field, value] }));
-  const commas = calls.slice(1).map(() => ', ');
+  const { words, query } = searchedOf(table, text);
 
-  return operand({ kind: 'fragment', strings: ['COALESCE(GREATEST(', ...commas, '), 0)'], args: calls, col: FLOAT });
+  return operand({
+    kind: 'fragment',
+    strings: ['CASE WHEN ', ' @@ ', ' THEN ts_rank(', ', ', ', 32) ELSE 0 END'],
+    args: [words, query, words, query],
+    col: FLOAT,
+  });
 };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
@@ -423,7 +421,8 @@ const childrenOf = (node: Node): Node[] => {
 export const assertInScope = (scope: Table[], node: Node): Node => {
   if (node.kind === 'ref') {
     const table = scope.find(table => table[ALIAS] === node.alias);
-    if (!table || !Object.values(table[DEFS]).includes(node.col)) u.raise(`"${node.alias}.${node.key}" isn't part of the query`);
+    const columns = [...Object.values(table?.[DEFS] ?? { }), ...table && searchableOf(table) ? [SEARCHABLE] : []];
+    if (!columns.includes(node.col)) u.raise(`"${node.alias}.${node.key}" isn't part of the query`);
   }
 
   childrenOf(node).forEach(child => assertInScope(scope, child));

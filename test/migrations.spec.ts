@@ -23,7 +23,7 @@ const list = TABLES.slice(0, -1).map(name => `'${name}'`).join(', ');
 
 const catalogOf = async (db: IDatabase) => ({
   columns: await db.exec(`
-    SELECT table_name, column_name, data_type, character_maximum_length, numeric_precision, numeric_scale, is_nullable, column_default, is_identity, identity_generation
+    SELECT table_name, column_name, data_type, character_maximum_length, numeric_precision, numeric_scale, is_nullable, column_default, is_identity, identity_generation, is_generated, generation_expression
     FROM information_schema.columns WHERE table_schema = current_schema() AND table_name IN (${list}) ORDER BY table_name, column_name`, []),
   constraints: await db.exec(`
     SELECT r.relname, c.conname, pg_get_constraintdef(c.oid) AS def
@@ -134,30 +134,69 @@ suite('migrations', (ctx) => {
       expect(extended(await using({ things: added, people: table('people', { id: id(), email: t('email').citext(), note: t('note').text().nullable() }) }).snapshot())).toEqual([false]);
     });
 
-    const searchable = { things: table('things', { id: id(), name: name() }, { searchable: ['name'] }) };
+    const searchableBy = (language: string, columns: ['name', ...'name'[]] | ['name', 'note'] = ['name']) => ({
+      things: table('things', { id: id(), name: name(), note: t('note').text().nullable() }, { searchable: { language, columns } }),
+    });
+    const unsearchable = { things: table('things', { id: id(), name: name(), note: t('note').text().nullable() }) };
 
-    test('makes columns searchable as they come to be', async () => {
-      await migrateTo({ things });
+    test('makes tables searchable, words already there and all', async () => {
+      await migrateTo(unsearchable);
+      await ctx.db.exec('INSERT INTO things (id, name) VALUES (1, \'Running shoes\')', []);
 
-      expect(contents(await migrateTo(searchable))).toEqual([
-        'CREATE EXTENSION IF NOT EXISTS pg_trgm;\n\nCREATE INDEX "things_name_trgm_idx" ON "things" USING gin ("name" gin_trgm_ops);\n',
+      expect(contents(await migrateTo(searchableBy('english')))).toEqual([
+        'ALTER TABLE "things" ADD COLUMN "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector(\'english\', COALESCE("name", \'\'))) STORED;\n\n'
+        + 'CREATE INDEX "things_searchable_idx" ON "things" USING gin ("searchable");\n',
       ]);
-      await expectSameAsFromScratch(searchable);
+      expect(await ctx.db.exec('SELECT id FROM things WHERE searchable @@ websearch_to_tsquery(\'english\', \'run\')', [])).toEqual([{ id: 1 }]);
+      await expectSameAsFromScratch(searchableBy('english'));
     });
 
-    test('makes columns unsearchable as they come to be', async () => {
-      await migrateTo(searchable);
+    test('makes tables unsearchable', async () => {
+      await migrateTo(searchableBy('english'));
 
-      expect(contents(await migrateTo({ things }))).toEqual(['DROP INDEX "things_name_trgm_idx";\n']);
-      await expectSameAsFromScratch({ things });
+      expect(contents(await migrateTo(unsearchable))).toEqual([
+        'DROP INDEX "things_searchable_idx";\n\nALTER TABLE "things" DROP COLUMN "searchable";\n',
+      ]);
+      await expectSameAsFromScratch(unsearchable);
+    });
+
+    test('generates the words anew when the language or the columns change', async () => {
+      await migrateTo(searchableBy('english'));
+      await ctx.db.exec('INSERT INTO things (id, name, note) VALUES (1, \'Running shoes\', \'trail\')', []);
+      const found = (query: string) => ctx.db.exec(`SELECT id FROM things WHERE searchable @@ websearch_to_tsquery('simple', '${query}')`, []);
+
+      expect(contents(await migrateTo(searchableBy('simple', ['name', 'note'])))).toEqual([
+        'DROP INDEX "things_searchable_idx";\n\n'
+        + 'ALTER TABLE "things" DROP COLUMN "searchable";\n\n'
+        + 'ALTER TABLE "things" ADD COLUMN "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector(\'simple\', COALESCE("name", \'\')) || to_tsvector(\'simple\', COALESCE("note", \'\'))) STORED;\n\n'
+        + 'CREATE INDEX "things_searchable_idx" ON "things" USING gin ("searchable");\n',
+      ]);
+      expect(await found('running')).toEqual([{ id: 1 }]);
+      expect(await found('trail')).toEqual([{ id: 1 }]);
+      await expectSameAsFromScratch(searchableBy('simple', ['name', 'note']));
+    });
+
+    test('trades the trigram indexes of searchable columns for words', async () => {
+      // what 0.8.0 made of `searchable: ['name']`
+      await migrateTo({ things: table('things', { id: id(), name: name(), note: t('note').text().nullable() }, {
+        indexes: [{ name: 'things_name_trgm_idx', columns: ['name gin_trgm_ops'], using: 'gin' }],
+      }) });
+
+      expect(contents(await migrateTo(searchableBy('english')))).toEqual([
+        'DROP INDEX "things_name_trgm_idx";\n\n'
+        + 'ALTER TABLE "things" ADD COLUMN "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector(\'english\', COALESCE("name", \'\'))) STORED;\n\n'
+        + 'CREATE INDEX "things_searchable_idx" ON "things" USING gin ("searchable");\n',
+      ]);
+      await expectSameAsFromScratch(searchableBy('english'));
     });
 
     test('creates searchable tables along with what searches them', async () => {
-      const people = table('people', { id: id(), name: name() }, { searchable: ['name'] });
+      const people = table('people', { id: id(), name: name() }, { searchable: { language: 'english', columns: ['name'] } });
       const [created] = contents(await migrateTo({ people }));
 
-      expect(created).toStartWith('CREATE EXTENSION IF NOT EXISTS pg_trgm;\n\nCREATE TABLE "people"');
-      expect(created).toEndWith('CREATE INDEX "people_name_trgm_idx" ON "people" USING gin ("name" gin_trgm_ops);\n');
+      expect(created).toStartWith('CREATE TABLE "people"');
+      expect(created).toContain('"searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector(\'english\', COALESCE("name", \'\'))) STORED');
+      expect(created).toEndWith('CREATE INDEX "people_searchable_idx" ON "people" USING gin ("searchable");\n');
     });
 
     test('goes on with many changes', async () => {
