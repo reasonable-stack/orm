@@ -125,20 +125,10 @@ export const nulls = {
 // DATABASES                                                                  //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-// specs empty their tables, so they only ever run on a database of their own
+// specs empty their tables, so they only ever run on a database of their own,
+// which harnessing creates
 const SERVER = 'postgres://postgres:postgres@localhost:5432';
 const DATABASE = 'stack_test';
-
-const createDatabase = async () => {
-  const sql = new SQL(`${SERVER}/postgres`, { max: 1 });
-
-  try {
-    const found = await sql`SELECT 1 FROM pg_database WHERE datname = ${DATABASE}`;
-    if (found.length === 0) await sql.unsafe(`CREATE DATABASE ${DATABASE}`);
-  } finally {
-    await sql.close();
-  }
-};
 
 type Logger = IDatabase['loggers'][number];
 
@@ -158,7 +148,6 @@ const engines: Engine[] = [
     driver: 'postgres',
     database: onPostgres,
     connect: async (loggers) => {
-      await createDatabase();
       return onPostgres.harness(new SQL(`${SERVER}/${DATABASE}`), { loggers });
     },
   },
@@ -166,7 +155,6 @@ const engines: Engine[] = [
     driver: 'pg',
     database: onPg,
     connect: async (loggers) => {
-      await createDatabase();
       return onPg.harness(new Pool({ connectionString: `${SERVER}/${DATABASE}` }), { loggers });
     },
   },

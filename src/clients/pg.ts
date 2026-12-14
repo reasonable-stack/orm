@@ -1,6 +1,6 @@
-import { type Pool, type PoolClient, type QueryResult, types } from 'pg';
+import { type ClientConfig, type Pool, type PoolClient, type QueryResult, Client as PgClient, types } from 'pg';
+import { type Client, type Connection, type Row, type Server, ensureDatabase } from '../database.js';
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
-import type { Client, Connection, Row } from '../database.js';
 import { u } from '../utils.js';
 
 // pg reads BIGINT and NUMERIC as strings, which keeps them exact, and
@@ -87,10 +87,38 @@ const connection = (pool: Pool): Connection => ({
   },
 });
 
-const harness = (pool: Pool): Connection => {
+type Parameters = Required<Pick<ClientConfig, 'user' | 'password' | 'host' | 'port' | 'ssl' | 'database'>>;
+
+// a connection string has the last word over the options that come with it, so
+// both are read before the database is swapped. The types of pg leave out what
+// a client makes of them
+const serverOf = (pool: Pool): Server => {
+  const { connectionString: _, ...options } = pool.options;
+  const { connectionParameters } = new PgClient(pool.options) as unknown as { connectionParameters: Parameters & { database: string } };
+  const { user, password, host, port, ssl, database } = connectionParameters;
+
+  return {
+    database,
+    run: async (other, statements) => {
+      const client = new PgClient({ ...options, user, password, host, port, ssl, database: other });
+      await client.connect();
+
+      try {
+        for (const statement of statements) await client.query(statement);
+      } finally {
+        await client.end();
+      }
+    },
+    codeOf: error => (error as { code?: unknown }).code as string | undefined,
+  };
+};
+
+const harness = async (pool: Pool): Promise<Connection> => {
   // idle clients that lose their connection are dropped by the pool, which
   // would otherwise crash the process for having no one to tell
   if (pool.listenerCount('error') === 0) pool.on('error', () => { });
+
+  await ensureDatabase(() => pool.query('SELECT 1'), serverOf(pool));
 
   return connection(pool);
 };

@@ -18,7 +18,7 @@ const users = table('users', {
 });
 
 const { harness } = defineDatabase({ client, schema: { users } });
-const db = harness(new Pool({ connectionString: 'postgres://localhost:5432/app' }));
+const db = await harness(new Pool({ connectionString: 'postgres://localhost:5432/app' }));
 
 await into(users)
   .values({ name: 'Jane Foster', email: 'jane@example.com' })
@@ -111,7 +111,7 @@ connection, once the transactions underway are over:
 import { Pool } from 'pg';
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-const db = harness(pool);
+const db = await harness(pool);
 
 const rows = await from(schools).all(db);
 betterAuth({ database: pool });
@@ -122,6 +122,24 @@ await db.close(); // ends the pool
 Transactions get a database that can't be closed, since the connection under
 them isn't theirs.
 
+`harness()` connects right away, and creates the database when the server has
+none by its name, so a deploy needs nothing but a server to run migrations on.
+Creating it takes a role that may create databases, and it's created once, even
+when many connections are harnessed at once. It's set as `pg_dump` sets its
+sessions, but for the `search_path`, which stays as it is:
+
+```sql
+ALTER DATABASE "app" SET statement_timeout = 0;
+ALTER DATABASE "app" SET lock_timeout = 0;
+ALTER DATABASE "app" SET idle_in_transaction_session_timeout = 0;
+ALTER DATABASE "app" SET client_encoding = 'UTF8';
+ALTER DATABASE "app" SET standard_conforming_strings = on;
+ALTER DATABASE "app" SET check_function_bodies = false;
+ALTER DATABASE "app" SET xmloption = content;
+ALTER DATABASE "app" SET client_min_messages = warning;
+ALTER DATABASE "app" SET row_security = off;
+```
+
 A `pg` pool would crash the process when an idle connection is lost, unless
 something handles its `'error'` events, so readying one handles its errors when
 nothing else does.
@@ -131,7 +149,7 @@ values that go with a statement. A logger is anything with `debug(sql)` and
 `error(error)` methods, such as `console`:
 
 ```ts
-const db = harness(pool, { loggers: [console] });
+const db = await harness(pool, { loggers: [console] });
 ```
 
 

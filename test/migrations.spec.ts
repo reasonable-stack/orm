@@ -582,7 +582,7 @@ CREATE TABLE things (name TEXT);
 describe('defineDatabase', () => {
   test('refuses migrations without a directory for them', async () => {
     const { harness, snapshot, migrate } = defineDatabase({ client, schema: { things } });
-    const db = harness(new SQL('postgres://postgres:postgres@localhost:5432/stack_test'));
+    const db = await harness(new SQL('postgres://postgres:postgres@localhost:5432/stack_test'));
 
     await expect(snapshot()).rejects.toThrow('migrations');
     await expect(migrate(db)).rejects.toThrow('migrations');

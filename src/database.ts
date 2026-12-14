@@ -1,6 +1,7 @@
 import { type Migrations, migrate, snapshot } from './migrations.js';
 import type { Options, Primitive } from './column.js';
 import { type Schema, genSchemaDDL } from './ddl.js';
+import { quote } from './sql.js';
 
 export type Row = Record<string, unknown>;
 
@@ -21,8 +22,11 @@ export type Connection = {
  */
 export type Client<H = any> = {
   codecs: Record<Primitive, Codec>,
-  /** Readies a connection for the ORM, which takes it over. */
-  harness: (handle: H) => Connection,
+  /**
+   * Readies a connection for the ORM, which takes it over, and creates its
+   * database when the server has none by its name.
+   */
+  harness: (handle: H) => Promise<Connection>,
   /** Closes a connection the ORM harnessed, once its transactions are over. */
   close: (handle: H) => Promise<void>,
 };
@@ -79,8 +83,8 @@ class Database implements IDatabase {
 }
 
 class Harnessed extends Database implements HarnessedDatabase {
-  constructor(client: Client, loggers: ILogger[], private readonly handle: unknown) {
-    super(client, loggers, client.harness(handle));
+  constructor(client: Client, loggers: ILogger[], connection: Connection, private readonly handle: unknown) {
+    super(client, loggers, connection);
   }
 
   close(): Promise<void> {
@@ -89,9 +93,13 @@ class Harnessed extends Database implements HarnessedDatabase {
 }
 
 export const defineDatabase = <H, S extends Schema>({ client, schema, migrations }: Definition<H, S>) => ({
-  /** Readies a connection of the client's for the ORM, e.g. a `Pool` of pg, which then closes it. */
-  harness: (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): HarnessedDatabase =>
-    new Harnessed(client, loggers, handle),
+  /**
+   * Readies a connection of the client's for the ORM, e.g. a `Pool` of pg,
+   * which then closes it. Creates the database when the server has none by its
+   * name.
+   */
+  harness: async (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): Promise<HarnessedDatabase> =>
+    new Harnessed(client, loggers, await client.harness(handle), handle),
 
   /** The statements that create all tables and indexes of the schema, to be run one by one. */
   genSchemaDDL: (): string[] => genSchemaDDL(schema),
@@ -102,3 +110,70 @@ export const defineDatabase = <H, S extends Schema>({ client, schema, migrations
   /** Runs the migrations that are yet to be. */
   migrate: (db: IDatabase): Promise<void> => migrate({ client, schema, migrations }, db),
 });
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+// MISSING DATABASES                                                          //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+/** The server of a connection, as clients reach it to create its database. */
+export type Server = {
+  /** The database the connection is to. */
+  database: string,
+  /** Runs statements one by one, on a connection of its own to another database. */
+  run: (database: string, statements: string[]) => Promise<void>,
+  /** The SQLSTATE of an error the server raised. */
+  codeOf: (error: unknown) => string | undefined,
+};
+
+const INVALID_CATALOG_NAME = '3D000'; // no database by that name
+const DUPLICATE_DATABASE   = '42P04';
+const UNIQUE_VIOLATION     = '23505'; // what creating the same database at once may raise instead
+
+// databases to connect to while the one that's missing is made, in the order
+// `createdb` tries them
+const MAINTENANCE = ['postgres', 'template1'];
+
+// what the databases the ORM creates are set to, as pg_dump sets its sessions.
+// The `search_path` is left as it is, since tables aren't named by their schema
+const SETTINGS: Record<string, string> = {
+  statement_timeout:                   '0',
+  lock_timeout:                        '0',
+  idle_in_transaction_session_timeout: '0',
+  client_encoding:                     "'UTF8'",
+  standard_conforming_strings:         'on',
+  check_function_bodies:               'false',
+  xmloption:                           'content',
+  client_min_messages:                 'warning',
+  row_security:                        'off',
+};
+
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+// another connection may have just created it, which is as good, and sets it
+const create = async (server: Server, missing: unknown, [database, ...fallbacks] = MAINTENANCE): Promise<void> => {
+  const name = quote(server.database);
+
+  try {
+    await server.run(database!, [
+      `CREATE DATABASE ${name}`,
+      ...Object.entries(SETTINGS).map(([key, value]) => `ALTER DATABASE ${name} SET ${key} = ${value}`),
+    ]);
+  } catch (error) {
+    const code = server.codeOf(error);
+    if (code === DUPLICATE_DATABASE || code === UNIQUE_VIOLATION) return;
+    if (code === INVALID_CATALOG_NAME && fallbacks.length > 0) return create(server, missing, fallbacks);
+
+    throw new Error(`${messageOf(missing)}, and it couldn't be created: ${messageOf(error)}`, { cause: error });
+  }
+};
+
+/** Creates the database of a connection, should a first query find it missing. */
+export const ensureDatabase = async (probe: () => Promise<unknown>, server: Server): Promise<void> => {
+  try {
+    await probe();
+  } catch (error) {
+    if (server.codeOf(error) !== INVALID_CATALOG_NAME) throw error;
+
+    await create(server, error);
+  }
+};

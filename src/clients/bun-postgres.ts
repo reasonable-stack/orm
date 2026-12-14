@@ -1,6 +1,6 @@
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
-import type { Client, Connection, Row } from '../database.js';
-import type { SQL, TransactionSQL } from 'bun';
+import { type Client, type Connection, type Row, type Server, ensureDatabase } from '../database.js';
+import { SQL, type TransactionSQL } from 'bun';
 import { u } from '../utils.js';
 
 // Bun.SQL reads BIGINT and NUMERIC as strings, which keeps them exact, and
@@ -32,8 +32,33 @@ const connection = (sql: SQL, transacting = false): Connection => ({
   },
 });
 
+// Bun's types leave out the options a connection was made with, which take a
+// database of their own when given back
+const serverOf = (sql: SQL): Server => {
+  const { options } = sql as unknown as { options: SQL.PostgresOrMySQLOptions & { database: string } };
+
+  return {
+    database: options.database,
+    run: async (database, statements) => {
+      const other = new SQL({ ...options, database, max: 1 });
+
+      try {
+        for (const statement of statements) await other.unsafe(statement);
+      } finally {
+        await other.close();
+      }
+    },
+    // its `code` is Bun's own, for any error the server raised
+    codeOf: error => error instanceof SQL.PostgresError ? error.errno : undefined,
+  };
+};
+
 export const client: Client<SQL> = {
   codecs,
-  harness: (sql) => connection(sql),
+  harness: async (sql) => {
+    await ensureDatabase(async () => await sql.unsafe('SELECT 1'), serverOf(sql));
+
+    return connection(sql);
+  },
   close: (sql) => sql.close(),
 };
