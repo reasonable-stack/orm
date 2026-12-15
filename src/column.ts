@@ -18,11 +18,13 @@ export type Primitive =
   | 'UUID';
 
 // what a column of the type can be told to be. `generated` is the type's own
-// generator, which types that autoincrement don't have
+// generator, which types that autoincrement don't have. Only strings can be
+// `nonempty`
 export type Features<T = any> = {
   primaryKey?: true,
   unique?:     true,
   nullable?:   true,
+  nonempty?:   [T] extends [string] ? true : never,
   refine?:     true,
 } & (
   | { autoincrement?: true,  generated?: never   }
@@ -108,6 +110,7 @@ export type Column<P extends Props> = {
 interface Methods<P extends Props> {
   autoincrement(): Column<P & { autoincrement: true }>;
   generated(options: { on: 'insert' | 'update' }): Column<P & { generated: true }>;
+  nonempty(): Column<P>;
   nullable(): Column<P & { nullable: true }>;
   primaryKey(): Column<P & { primaryKey: true }>;
   refine<S extends z.ZodType<any, P['output']>>(schema: S): Column<Refined<P, S>>;
@@ -142,6 +145,7 @@ const column = <P extends Props>(def: ColumnDef): Column<P> => {
     default:       (value: unknown) => set({ default: defaultOf(value), constant: typeof value !== 'function' }),
     autoincrement: () => set({ autoincrement: true }),
     generated:     ({ on }: { on: 'insert' | 'update' }) => set({ generated: on }),
+    nonempty:      () => set({ schema: z.string().min(1).pipe(def.schema as any) }),
     nullable:      () => set({ nullable: true }),
     primaryKey:    () => set({ primaryKey: true }),
     refine:        (schema: z.ZodType) => set({ schema: def.schema.pipe(schema as any) }),
@@ -212,7 +216,7 @@ const boolean = defineType({
 const citext = defineType({
   primitive: 'CITEXT',
   schema: z.string(),
-  features: { primaryKey: true, unique: true, nullable: true, refine: true },
+  features: { primaryKey: true, unique: true, nullable: true, nonempty: true, refine: true },
   embed: self<string>,
 });
 
@@ -257,7 +261,7 @@ const json = defineType({
 const string = defineType(({ length = 255 }: { length?: number }) => ({
   primitive: 'STRING',
   schema: z.string().max(length),
-  features: { primaryKey: true, unique: true, nullable: true, refine: true },
+  features: { primaryKey: true, unique: true, nullable: true, nonempty: true, refine: true },
   embed: self<string>,
   options: { length },
 }));
@@ -265,7 +269,7 @@ const string = defineType(({ length = 255 }: { length?: number }) => ({
 const text = defineType({
   primitive: 'TEXT',
   schema: z.string(),
-  features: { primaryKey: true, unique: true, nullable: true, refine: true },
+  features: { primaryKey: true, unique: true, nullable: true, nonempty: true, refine: true },
   embed: self<string>,
 });
 

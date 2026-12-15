@@ -230,6 +230,32 @@ describe('Table#schema', () => {
     expect(email.safeParse({ email: `${'x'.repeat(255)}@example.com` }).success).toBe(false);
   });
 
+  test('refuses empty strings in nonempty columns alone', () => {
+    const things = table('things', {
+      string: t('string').string({ length: 3 }).nonempty(),
+      text:   t('text').text().nonempty(),
+      citext: t('citext').citext().nonempty(),
+      any:    t('any').string(),
+    });
+    const valid = { string: 'abc', text: 'a', citext: 'a', any: '' };
+
+    expect(things.schema().safeParse(valid).success).toBe(true);
+    expect(things.schema().safeParse({ ...valid, string: '' }).success).toBe(false);
+    expect(things.schema().safeParse({ ...valid, string: 'abcd' }).success).toBe(false);
+    expect(things.schema().safeParse({ ...valid, text: '' }).success).toBe(false);
+    expect(things.schema().safeParse({ ...valid, citext: '' }).success).toBe(false);
+  });
+
+  test('refuses empty strings whether refined before or after nonempty', () => {
+    const before = table('things', { email: t('email').string().refine(z.email().or(z.literal(''))).nonempty() });
+    const after  = table('things', { email: t('email').string().nonempty().refine(z.email()) });
+
+    for (const things of [before, after]) {
+      expect(things.schema().safeParse({ email: 'jane.foster@example.com' }).success).toBe(true);
+      expect(things.schema().safeParse({ email: '' }).success).toBe(false);
+    }
+  });
+
   test('never shares defaults', () => {
     const a = RequestBody.parse({ payload: { kind: 'Prune' } });
     const b = RequestBody.parse({ payload: { kind: 'Prune' } });
@@ -321,6 +347,10 @@ describe('defineType', () => {
       slug('slug').primaryKey();
       // @ts-expect-error not one of its features
       t('at').timestamp().refine(z.string());
+      // @ts-expect-error not one of its features
+      t('n').integer().nonempty();
+      // @ts-expect-error only strings can be nonempty
+      defineType({ primitive: 'INTEGER', schema: z.int(), features: { nonempty: true }, embed: (value: number) => value });
       // @ts-expect-error types that autoincrement can't be generated
       t('id').bigint().generated({ on: 'insert' });
       // @ts-expect-error generated on insert or update

@@ -249,6 +249,7 @@ Columns are required, unless they're told otherwise:
 | `.unique()`          | no two rows have the same value                                |
 | `.autoincrement()`   | counted up by the database, when left out of an insert         |
 | `.generated({ on })` | made up by its type, when left out of an insert                |
+| `.nonempty()`        | refuses the empty string, which only the schema checks         |
 | `.refine(schema)`    | validated by a zod schema too, see [Refinements](#refinements) |
 
 A default that's a function is called for each row, and any other is copied
@@ -263,16 +264,16 @@ are given a value for all rows of an insert, or for none.
 Only the modifiers that make sense for a type are there, and TypeScript won't
 let you call others:
 
-| type                                          | `.primaryKey()` | `.unique()` | `.autoincrement()` | `.generated()` | `.refine()` |
-| :-------------------------------------------- | :-------------- | :---------- | :----------------- | :------------- | :---------- |
-| `.bigint()`, `.integer()`                     | yes             | yes         | yes                |                | yes         |
-| `.string()`, `.text()`, `.enum()`             | yes             | yes         |                    |                | yes         |
-| `.uuidv7()`                                   | yes             | yes         |                    | yes            | yes         |
-| `.date()`, `.timestamp()`                     | yes             | yes         |                    | yes            |             |
-| `.decimal()`, `.float()`                      |                 | yes         |                    |                | yes         |
-| `.binary()`                                   |                 | yes         |                    |                |             |
-| `.json()`, `.record()`                        |                 |             |                    |                | yes         |
-| `.boolean()`, `.embedsOne()`, `.embedsMany()` |                 |             |                    |                |             |
+| type                                           | `.primaryKey()` | `.unique()` | `.autoincrement()` | `.generated()` | `.nonempty()` | `.refine()` |
+| :--------------------------------------------- | :-------------- | :---------- | :----------------- | :------------- | :------------ | :---------- |
+| `.bigint()`, `.integer()`                      | yes             | yes         | yes                |                |               | yes         |
+| `.string()`, `.text()`, `.citext()`, `.enum()` | yes             | yes         |                    |                | yes           | yes         |
+| `.uuidv7()`                                    | yes             | yes         |                    | yes            |               | yes         |
+| `.date()`, `.timestamp()`                      | yes             | yes         |                    | yes            |               |             |
+| `.decimal()`, `.float()`                       |                 | yes         |                    |                |               | yes         |
+| `.binary()`                                    |                 | yes         |                    |                |               |             |
+| `.json()`, `.record()`                         |                 |             |                    |                |               | yes         |
+| `.boolean()`, `.embedsOne()`, `.embedsMany()`  |                 |             |                    |                |               |             |
 
 All of them take `.nullable()` and `.default()`.
 
