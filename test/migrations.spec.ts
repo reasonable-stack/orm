@@ -534,7 +534,7 @@ CREATE TABLE things (name TEXT);
       await into(things).values({ id: 1, name: 'a' }).insert(ctx.db);
       await migrateTo({ after });
 
-      expect(await from(after).one(ctx.db)).toEqual({ id: 1, name: 'a', ...plain, text: 'a\\b\n\'c\'', embed: { at: plain.timestamp }, list: [] });
+      expect(await from(after).one(ctx.db)).toEqual({ id: 1, name: 'a', ...plain, text: 'a\\b\n\'c\'', embed: { at: plain.timestamp }, list: [], __version: 1 });
       await expectSameAsFromScratch({ after });
     });
 
@@ -576,6 +576,59 @@ CREATE TABLE things (name TEXT);
     });
   });
 
+  describe('tables from before rows had versions', () => {
+    const column = (name: string, type: string, rest: object = { }) => ({ name, type, ...rest });
+
+    // as they were left by the last migration written back then
+    const unversioned = async () => {
+      handwrite('migrations/1_create_things.sql', 'CREATE TABLE "things" ("id" INTEGER NOT NULL PRIMARY KEY, "name" VARCHAR(255) NOT NULL);\n');
+      handwrite('schema.json', JSON.stringify({ tables: [
+        { name: 'things', columns: [column('id', 'INTEGER', { primaryKey: true }), column('name', 'VARCHAR(255)')], indexes: [] },
+      ] }));
+      await using({ things }).migrate(ctx.db);
+      await ctx.db.exec('INSERT INTO things (id, name) VALUES (1, \'a\')', []);
+    };
+
+    test('gain them, and existing rows are at their first', async () => {
+      await unversioned();
+
+      expect(contents(await migrateTo({ things }))).toEqual(['ALTER TABLE "things" ADD COLUMN "__version" INTEGER NOT NULL DEFAULT 1;\n']);
+      expect(await from(things).all(ctx.db)).toEqual([{ id: 1, name: 'a', __version: 1 }]);
+      await expectSameAsFromScratch({ things });
+    });
+
+    test('still take inserts that don\'t know of them', async () => {
+      await unversioned();
+      await migrateTo({ things });
+      await ctx.db.exec('INSERT INTO things (id, name) VALUES (2, \'b\')', []);
+
+      expect(await from(things).where(things.id, '=', 2).one(ctx.db)).toEqual({ id: 2, name: 'b', __version: 1 });
+    });
+
+    test('can lose a column at the same time', async () => {
+      const less = table('things', { id: id() });
+      await unversioned();
+      await migrateTo({ less });
+
+      expect(await from(less).all(ctx.db)).toEqual([{ id: 1, __version: 1 }]);
+      await expectSameAsFromScratch({ less });
+    });
+
+    test('still can\'t rename a column', async () => {
+      await unversioned();
+      const renamed = table('things', { id: id(), title: t('title').string().nullable() });
+
+      await expect(using({ renamed }).snapshot()).rejects.toThrow('"things" gains "title" and loses "name"');
+    });
+
+    test('leave the one that tracks migrations out of it', async () => {
+      await migrateTo({ things });
+      const columns = await ctx.db.exec('SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = \'spec_migrations\'', []);
+
+      expect(columns.map(row => row['column_name']).toSorted()).toEqual(['applied_at', 'id']);
+    });
+  });
+
   describe('losing and gaining at once', () => {
     const renamed = table('things', { id: id(), title: t('title').string().nullable() });
 
@@ -612,7 +665,7 @@ CREATE TABLE things (name TEXT);
       await using({ expanded }).migrate(ctx.db);
       await migrateTo({ contracted });
 
-      expect(await from(contracted).all(ctx.db)).toEqual([{ id: 1, title: 'a' }]);
+      expect(await from(contracted).all(ctx.db)).toEqual([{ id: 1, title: 'a', __version: 1 }]);
       await expectSameAsFromScratch({ contracted });
     });
   });

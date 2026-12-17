@@ -34,6 +34,7 @@ suite('into', (ctx) => {
       updatedAt: expect.any(DateTime),
       scheduledTo: expect.any(DateTime),
       lastAttemptedAt: null,
+      __version: 1,
     });
     expect(await from(tasks).orderBy(tasks.id).all(ctx.db)).toEqual(rows);
   });
@@ -139,9 +140,9 @@ suite('into', (ctx) => {
   test('takes any name', async () => {
     const weird = table('we"ird ta\'ble', { key: t('sel"ect $1 ?1').string(), doc: t('doc').embedsOne({ key: t('$it\'s "a" \\key').string() }) });
     await ctx.db.exec('DROP TABLE IF EXISTS "we""ird ta\'ble"', []);
-    await ctx.db.exec(`CREATE TABLE "we""ird ta'ble" ("sel""ect $1 ?1" TEXT, doc JSONB)`, []);
+    await ctx.db.exec(`CREATE TABLE "we""ird ta'ble" ("sel""ect $1 ?1" TEXT, doc JSONB, __version INTEGER NOT NULL DEFAULT 1)`, []);
 
-    expect(await into(weird).values({ key: 'a', doc: { key: 'b' } }).insert(ctx.db)).toEqual([{ key: 'a', doc: { key: 'b' } }]);
+    expect(await into(weird).values({ key: 'a', doc: { key: 'b' } }).insert(ctx.db)).toEqual([{ key: 'a', doc: { key: 'b' }, __version: 1 }]);
     expect(await from(weird).where(weird.key, '=', 'a').select(weird.doc).all(ctx.db)).toEqual([{ key: 'b' }]);
     expect(await from(weird).where(weird.doc.key, '=', 'b').select({ 'it\'s "a" key': weird.doc.key }).all(ctx.db)).toEqual([{ 'it\'s "a" key': 'b' }]);
     expect(await from(weird).select(e.collect({ 'it\'s "a" key': weird.doc.key })).all(ctx.db)).toEqual([[{ 'it\'s "a" key': 'b' }]]);
@@ -230,6 +231,7 @@ suite('into, on conflict', (ctx) => {
       logins: 6,
       createdAt: expect.any(DateTime),
       updatedAt: expect.any(DateTime),
+      __version: 2,
     }]);
     expect(rows[0]!.createdAt.compare(before!.createdAt)).toBe(1);
     expect(rows[0]!.updatedAt.compare(before!.updatedAt)).toBe(1);
@@ -311,7 +313,7 @@ suite('Table#create', (ctx) => {
     const user1 = await users.create(ctx.db, { ...jane, role: 'admin' }, { conflict: { on: ['email'], do: { replace: ['name', 'role'] } } });
     sameType<typeof user1, User>();
 
-    expect(user1).toEqual({ ...user0, role: 'admin', updatedAt: user1.updatedAt });
+    expect(user1).toEqual({ ...user0, role: 'admin', updatedAt: user1.updatedAt, __version: 2 });
   });
 
   test('always has a row to return', () => {

@@ -3,13 +3,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import type { Client, IDatabase } from './database.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { now } from '@reasonable-stack/types';
+import { VERSION, t } from './column.js';
+import type { Table } from './expression.js';
 import { basename, join } from 'node:path';
 import { literal } from './sql.js';
 import { into } from './insert.js';
 import { table } from './table.js';
 import { from } from './query.js';
 import { diff } from './diff.js';
-import { t } from './column.js';
 import { u } from './utils.js';
 
 export type Migrations = {
@@ -97,6 +98,13 @@ const trackerOf = (name: string) => table(name, {
   appliedAt: t('applied_at').timestamp().generated({ on: 'insert' }),
 });
 
+// its rows are never updated, so there's no need for their versions
+const createTracker = (tracker: Table): string => {
+  const { columns, ...state } = stateOf(tracker);
+
+  return createTable({ ...state, columns: columns.filter(col => col.name !== VERSION.name) }, { ifNotExists: true });
+};
+
 const run = async (tx: IDatabase, dir: string, id: string): Promise<void> => {
   try {
     await tx.script(readFileSync(join(dir, `${id}.sql`), 'utf8'));
@@ -116,7 +124,7 @@ export const migrate = async ({ migrations }: Context, db: IDatabase): Promise<v
   // lock, which lasts for as long as the transaction
   const runNext = (): Promise<boolean> => db.transaction(async (tx) => {
     await tx.exec(`SELECT pg_advisory_xact_lock(hashtext(${literal(name)}))`, []);
-    await tx.exec(createTable(stateOf(tracker), { ifNotExists: true }), []);
+    await tx.exec(createTracker(tracker), []);
 
     const applied = await from(tracker).select(tracker.id).all(tx);
     const next = ids.find(id => !applied.includes(id));

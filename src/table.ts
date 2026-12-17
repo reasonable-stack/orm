@@ -1,4 +1,4 @@
-import { type ColumnDefs, type Columns, type ColumnsOf, type InferInsert, type InferRow, type SchemaShape, type Shape, defsOf, rowSchemaOf, schemaOf } from './column.js';
+import { type ColumnDefs, type Columns, type ColumnsOf, type InferInsert, type InferRow, type SchemaShape, type Shape, type Versioned, VERSION, defsOf, rowSchemaOf, schemaOf, writable } from './column.js';
 import { type ColumnsIn, type RefTo, type Table, type TableOptions, ALIAS, DEFS, NAME, OPTIONS, SEARCHABLE, refsOf } from './expression.js';
 import { type Conflict, into } from './insert.js';
 import type { z } from '@reasonable-stack/types';
@@ -6,7 +6,7 @@ import type { IDatabase } from './database.js';
 import { isDeepStrictEqual } from 'node:util';
 import { u } from './utils.js';
 
-const RESERVED = ['as', 'create', 'infer', 'omit', 'pick', 'schema', 'validate'] as const;
+const RESERVED = ['__version', 'as', 'create', 'infer', 'omit', 'pick', 'schema', 'validate'] as const;
 
 type Reserved<S> = { [K in keyof S & typeof RESERVED[number]]: never };
 
@@ -23,7 +23,7 @@ declare abstract class TableMethods<N extends string, A extends string, C extend
   /** The same table, read as all but some of its columns. */
   omit<K extends keyof C & string>(keys: { [_ in K]: true }): DefinedTable<N, A, Omit<C, K>>;
 
-  /** The zod schema of its rows: coerces values and fills in defaults, but leaves generating values up to inserts. */
+  /** The zod schema of what's written to its rows: coerces values and fills in defaults, but leaves generating values up to inserts. */
   schema(): z.ZodObject<SchemaShape<C>>;
 
   /** Whether it's one of the table's rows, as it's read from the database. */
@@ -63,7 +63,7 @@ const tableOf = (definition: Definition, picked = definition.defs): any => {
     pick: (keys: object)  => tableOf(definition, only(picked, key => key in keys)),
     omit: (keys: object)  => tableOf(definition, only(picked, key => !(key in keys))),
 
-    schema: () => schemaOf(picked),
+    schema: () => schemaOf(writable(picked)),
 
     validate: (value: unknown) => {
       const { success, data } = rowSchemaOf(picked).safeParse(value);
@@ -85,7 +85,7 @@ const tableOf = (definition: Definition, picked = definition.defs): any => {
   return table;
 };
 
-export const table = <N extends string, S extends Shape>(name: N, shape: S & NoInfer<Reserved<S>>, options: Options<S> = { }): DefinedTable<N, N, ColumnsOf<S>> => {
+export const table = <N extends string, S extends Shape>(name: N, shape: S & NoInfer<Reserved<S>>, options: Options<S> = { }): DefinedTable<N, N, Versioned<ColumnsOf<S>>> => {
   const reserved = RESERVED.find(key => key in shape);
   if (reserved) u.raise(`"${reserved}" is reserved, it can't be a column of "${name}"`);
 
@@ -96,7 +96,10 @@ export const table = <N extends string, S extends Shape>(name: N, shape: S & NoI
   const taken = options.searchable && Object.keys(defs).find(key => defs[key]!.name === SEARCHABLE.name);
   if (taken) u.raise(`"${taken}" is named "${SEARCHABLE.name}", which searchable tables keep the words of their searchable columns in`);
 
-  return tableOf({ name, alias: name, defs, options });
+  const versioned = Object.keys(defs).find(key => defs[key]!.name === VERSION.name);
+  if (versioned) u.raise(`"${versioned}" is named "${VERSION.name}", which tables keep the versions of their rows in`);
+
+  return tableOf({ name, alias: name, defs: { ...defs, [VERSION.name]: VERSION }, options });
 };
 
 /** The keys of a table's columns, mapped to their names in the database, e.g. `{ createdAt: 'created_at' }`. */

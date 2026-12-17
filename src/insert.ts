@@ -1,4 +1,4 @@
-import { type ColumnDefs, type Columns, type InferInsert, type InferUpdate, insertSchemaOf } from './column.js';
+import { type ColumnDefs, type Columns, type InferInsert, type InferUpdate, insertSchemaOf, writable } from './column.js';
 import { type AliasOf, type ColumnsIn, type RowOf, type Table, DEFS, NAME, OPTIONS } from './expression.js';
 import { type Changes, type UntypedChanges, renderChanges } from './changes.js';
 import { type Returning, Sql, execReturning, quote } from './sql.js';
@@ -9,7 +9,7 @@ import { u } from './utils.js';
 export type Upsert<C extends Columns> = Changes<C> & { replace?: (keyof InferUpdate<C> & string)[] };
 
 export type Conflict<C extends Columns, Do = 'nothing' | 'throw'> = {
-  on: (keyof C & string)[],
+  on: (keyof InferInsert<C> & string)[],
   do: Do | Upsert<C>,
 };
 
@@ -76,9 +76,10 @@ class InsertBuilder<T extends Table> {
     if (this.rows.length === 0) return returning === false ? undefined : [];
 
     const { table } = this;
-    const schema = insertSchemaOf(table[DEFS]);
-    const rows = this.rows.map(row => generate(table[DEFS], schema.parse(row)));
-    const cols = Object.entries(insertable(table[DEFS], rows));
+    const defs = writable(table[DEFS]);
+    const schema = insertSchemaOf(defs);
+    const rows = this.rows.map(row => generate(defs, schema.parse(row)));
+    const cols = Object.entries(insertable(defs, rows));
 
     const sql = new Sql(db);
     const names = cols.map(([, col]) => quote(col.name)).join(', ');

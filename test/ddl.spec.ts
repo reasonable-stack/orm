@@ -23,6 +23,7 @@ describe('genSchemaDDL', () => {
   "logins" INTEGER NOT NULL CHECK ("logins" >= 0),
   "created_at" TIMESTAMPTZ NOT NULL,
   "updated_at" TIMESTAMPTZ NOT NULL,
+  "__version" INTEGER NOT NULL DEFAULT 1,
   "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', COALESCE("name", '')) || to_tsvector('english', COALESCE("email", ''))) STORED
 )`,
       'CREATE UNIQUE INDEX "users_email_idx" ON "users" ("email")',
@@ -39,7 +40,8 @@ describe('genSchemaDDL', () => {
   "created_at" TIMESTAMPTZ NOT NULL,
   "updated_at" TIMESTAMPTZ NOT NULL,
   "scheduled_to" TIMESTAMPTZ NOT NULL,
-  "last_attempted_at" TIMESTAMPTZ
+  "last_attempted_at" TIMESTAMPTZ,
+  "__version" INTEGER NOT NULL DEFAULT 1
 )`,
       'CREATE INDEX "tasks_parent_id_idx" ON "tasks" ("parent_id") WHERE parent_id IS NOT NULL',
       'CREATE INDEX "tasks_status_scheduled_to_idx" ON "tasks" ("status", "scheduled_to") WHERE status = \'scheduled\'',
@@ -68,7 +70,7 @@ describe('genSchemaDDL', () => {
       l: t('l').uuidv7(),
       m: t('m').citext(),
     });
-    const types = () => ddl({ everything }).find(sql => sql.startsWith('CREATE TABLE'))!.split('\n').slice(1, -1).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
+    const types = () => ddl({ everything }).find(sql => sql.startsWith('CREATE TABLE'))!.split('\n').slice(1, -2).map(line => /"\w" (.{1,}) NOT NULL/.exec(line)![1]);
 
     expect(types()).toEqual(['BIGINT', 'BYTEA', 'BOOLEAN', 'DATE', 'NUMERIC(12, 2)', 'DOUBLE PRECISION', 'INTEGER', 'JSONB', 'VARCHAR(255)', 'TEXT', 'TIMESTAMPTZ', 'UUID', 'CITEXT']);
   });
@@ -96,6 +98,7 @@ describe('genSchemaDDL', () => {
   "full_name" VARCHAR(255) NOT NULL,
   "bio" TEXT,
   "handle" CITEXT NOT NULL,
+  "__version" INTEGER NOT NULL DEFAULT 1,
   "searchable" TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', COALESCE("full_name", '')) || to_tsvector('simple', COALESCE("bio", '')) || to_tsvector('simple', COALESCE("handle"::text, ''))) STORED
 )`,
       'CREATE INDEX "people_searchable_idx" ON "people" USING gin ("searchable")',
@@ -113,7 +116,7 @@ describe('genSchemaDDL', () => {
     const price = defineType({ primitive: 'DECIMAL', schema: z.coerce.decimal(), features: { }, embed: (value: Decimal) => value.toString() });
     const things = table('things', { slug: slug('slug'), price: price('price') });
 
-    expect(ddl({ things })).toEqual(['CREATE TABLE "things" (\n  "slug" VARCHAR NOT NULL,\n  "price" NUMERIC NOT NULL\n)']);
+    expect(ddl({ things })).toEqual(['CREATE TABLE "things" (\n  "slug" VARCHAR NOT NULL,\n  "price" NUMERIC NOT NULL,\n  "__version" INTEGER NOT NULL DEFAULT 1\n)']);
   });
 
   test('names tables after themselves, whatever their key or alias', () => {
@@ -197,7 +200,7 @@ suite('genSchemaDDL, when run', (ctx) => {
     await creating({ emails }, async (db) => {
       await into(emails).values({ address: 'Jane@Example.com' }).insert(db);
 
-      expect(await from(emails).where(emails.address, '=', 'jane@example.COM').one(db)).toEqual({ address: 'Jane@Example.com', n: 0 });
+      expect(await from(emails).where(emails.address, '=', 'jane@example.COM').one(db)).toEqual({ address: 'Jane@Example.com', n: 0, __version: 1 });
       expect(await from(emails).where(emails.address, 'IN', ['JANE@example.com']).count(db)).toBe(1);
       // unique, whatever the case
       await expect(into(emails).values({ address: 'JANE@EXAMPLE.COM' }).insert(db)).rejects.toThrow();
@@ -211,7 +214,7 @@ suite('genSchemaDDL, when run', (ctx) => {
       await into(pairs).values([{ a: 1, b: 1 }, { a: 1, b: 2 }]).insert(db);
       const rows = await into(pairs).values({ a: 1, b: 2 }).insert(db, { conflict: { on: ['a', 'b'], do: { inc: { n: 1 } } } });
 
-      expect(rows).toEqual([{ a: 1, b: 2, n: 1 }]);
+      expect(rows).toEqual([{ a: 1, b: 2, n: 1, __version: 2 }]);
     });
   });
 
@@ -238,7 +241,7 @@ suite('genSchemaDDL, when run', (ctx) => {
     const weird = table('we"ird ta\'ble', { key: t('sel"ect $1 {name}').string() }, { indexes: [{ columns: ['sel"ect $1 {name}'] }] });
 
     await creating({ weird }, async (db) => {
-      expect(await into(weird).values({ key: 'a' }).insert(db)).toEqual([{ key: 'a' }]);
+      expect(await into(weird).values({ key: 'a' }).insert(db)).toEqual([{ key: 'a', __version: 1 }]);
     });
   });
 

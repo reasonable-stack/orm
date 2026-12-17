@@ -91,7 +91,7 @@ const keysChange = (before: TableState, after: TableState): boolean =>
   !isDeepStrictEqual(keysOf(before.columns), keysOf(after.columns));
 
 const assertFilled = (table: Target, added: ColumnState[]): void => {
-  const empty = added.find(col => !col.nullable && !col.autoincrement && !col.generated && table.backfills[col.name] === undefined);
+  const empty = added.find(col => !col.nullable && !col.autoincrement && !col.generated && col.default === undefined && table.backfills[col.name] === undefined);
   if (empty) u.raise(`"${table.name}.${empty.name}" is required, yet there's no value for the rows that already exist. Give it a default that's not a function, or make it nullable until they're filled in`);
 };
 
@@ -124,7 +124,7 @@ const alterColumn = (table: Target, before: ColumnState, after: ColumnState): st
 
 const addColumn = (table: Target, col: ColumnState): string[] => {
   const backfill = table.backfills[col.name];
-  if (col.nullable || col.autoincrement || col.generated) return [alter(table.name, `ADD COLUMN ${renderColumn(col)}`)];
+  if (col.nullable || col.autoincrement || col.generated || col.default !== undefined) return [alter(table.name, `ADD COLUMN ${renderColumn(col)}`)];
 
   return [
     alter(table.name, `ADD COLUMN ${renderColumn(col, { value: backfill })}`),
@@ -165,7 +165,8 @@ const regenerate = ({ kept, dropped, added }: ColumnComparison): ColumnCompariso
 
 const changeTable = (before: TableState, after: Target): string[] => {
   const compared = compare(before.columns, after.columns);
-  assertOneWay(`"${after.name}"`, compared);
+  // what the database fills in is none of the schema's, so nothing's renamed to it
+  assertOneWay(`"${after.name}"`, { ...compared, added: compared.added.filter(col => col.default === undefined) });
 
   const columns = regenerate(compared);
   const { kept, added, regenerated } = columns;

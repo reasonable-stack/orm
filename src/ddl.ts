@@ -1,5 +1,5 @@
 import { type Index, type Table, DEFS, NAME, OPTIONS, SEARCHABLE, regconfig, searchableOf } from './expression.js';
-import type { ColumnDef, Primitive } from './column.js';
+import { type ColumnDef, type Primitive, VERSION } from './column.js';
 import { fill, quote } from './sql.js';
 import { u } from './utils.js';
 
@@ -20,6 +20,7 @@ export type ColumnState = {
   primaryKey?: true,
   autoincrement?: true,
   unsigned?: true,
+  default?: string,   // the SQL of what the database fills it in with, unlike defaults of the schema
   generated?: string, // the expression Postgres generates it by
 };
 
@@ -68,6 +69,7 @@ const columnState = (col: ColumnDef): ColumnState => ({
   ...col.primaryKey       && { primaryKey: true },
   ...col.autoincrement    && { autoincrement: true },
   ...col.options.unsigned && { unsigned: true },
+  ...col === VERSION      && { default: '1' },
 });
 
 // the words of each searchable column, one after another, so that a column
@@ -146,7 +148,7 @@ export const primaryKey = (keys: string[]): string => `PRIMARY KEY (${keys.map(q
 // there are no unsigned types
 export const unsigned = (column: string): string => `CHECK (${quote(column)} >= 0)`;
 
-export const renderColumn = (col: ColumnState, { key = false, value }: { key?: boolean, value?: string } = { }): string => present([
+export const renderColumn = (col: ColumnState, { key = false, value = col.default }: { key?: boolean, value?: string } = { }): string => present([
   quote(col.name),
   col.type,
   !col.nullable && !col.generated && 'NOT NULL',

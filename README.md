@@ -15,6 +15,7 @@ const users = table('users', {
   name:      t('name').string({ length: 64 }),
   email:     t('email').string().unique(),
   createdAt: t('created_at').timestamp().generated({ on: 'insert' }),
+  updatedAt: t('updated_at').timestamp().generated({ on: 'update' }),
 });
 
 const { harness } = defineDatabase({ client, schema: { users } });
@@ -46,6 +47,7 @@ const jane = await from(users)
   - [Embedded documents](#embedded-documents)
   - [Refinements](#refinements)
   - [Indexes](#indexes)
+  - [Row versions](#row-versions)
   - [Types and schemas](#types-and-schemas)
 - [Insert](#insert)
   - [On conflict](#on-conflict)
@@ -58,6 +60,7 @@ const jane = await from(users)
 - [Aggregates](#aggregates)
 - [Fragments](#fragments)
 - [Update](#update)
+  - [Optimistic locks](#optimistic-locks)
 - [Delete](#delete)
 - [Transactions](#transactions)
 - [Migrations](#migrations)
@@ -345,6 +348,46 @@ its table and columns (`tasks_status_scheduled_to_idx`), unless it's given a
 index's method, e.g. `'gin'`. `.unique()` columns have a unique index of their
 own, and [searchable](#search) tables a GIN index of their words.
 
+### Row versions
+
+Every table has one more column, `__version`, which counts the versions of each
+row: it's 1 for a new row, and goes up by one whenever the row is updated, be it
+by an [update](#update) or by an insert it [conflicts](#on-conflict) with, even
+when its values stay the same.
+
+```ts
+const user = await users.create(db, { name: 'Jane Foster', email: 'jane@example.com' });
+// → { id: string, name: 'Jane Foster', …, __version: 1 }
+
+await from(users).where(users.id, '=', user.id).update(db, { inc: { logins: 1 }, returning: { __version: users.__version } });
+// → [{ __version: 2 }]
+```
+
+It's read like any other column: it's part of rows, and can be selected,
+compared, picked and omitted, which is all that [optimistic
+locks](#optimistic-locks) take. It's never written, though: inserts ignore it, so
+that a row that was read can be inserted again, updates refuse it, and it isn't
+part of `schema()`.
+
+It's the ORM that counts versions, rather than the database, so
+[raw SQL](#raw-sql) that updates rows has to count them too
+(`SET ..., __version = __version + 1`). Rows it inserts start at 1 on their
+own. A row that's deleted, and then created again under the same key, starts
+over.
+
+No other column can be called `__version`, be it by its key or by its name in the
+database.
+
+Tables from before 0.10.0 don't have the column, which everything that reads or
+updates them takes. The next [`snapshot()`](#migrations) adds it to each of
+them, with their rows at 1: run that migration before any code that uses the
+new version. Whatever still runs the old one keeps working, but its updates
+aren't counted. Where migrations aren't made by `snapshot()`, each table needs:
+
+```sql
+ALTER TABLE "users" ADD COLUMN "__version" INTEGER NOT NULL DEFAULT 1;
+```
+
 ### Types and schemas
 
 ```ts
@@ -353,8 +396,9 @@ type Task = typeof tasks.infer;
 
 `infer` is the type of a table's rows, as they're read: there's no value to it.
 
-`schema()` is the zod schema of a table's rows, which coerces values and fills
-in defaults, e.g. to validate a request's body:
+`schema()` is the zod schema of what's written to a table's rows, which is all
+but their [version](#row-versions). It coerces values and fills in defaults,
+e.g. to validate a request's body:
 
 ```ts
 const TaskRequest = tasks.schema().pick({ payload: true, scheduledTo: true });
@@ -388,8 +432,8 @@ type UserColumns = ColumnsMapping<typeof users>; // { id: 'id', …, createdAt: 
 `as()` is the same table under an alias, for [joins](#joins). `pick()` and
 `omit()` are the same table, read as some of its columns, for
 [selecting](#picking-columns). A table spreads into its columns
-(`{ ...tasks }`), and none of its columns can be called `as`, `create`,
-`infer`, `omit`, `pick`, `schema` or `validate`.
+(`{ ...tasks }`), and none of its columns can be called `__version`, `as`,
+`create`, `infer`, `omit`, `pick`, `schema` or `validate`.
 
 
 ## Insert
@@ -763,12 +807,38 @@ const rows = await from(tasks)
 `set` takes new values, `inc` how much to add to numeric columns, and `push`
 documents to add to the end of an `.embedsMany()` column's list. Each column
 can only change once, and primary keys can't change at all. Columns generated
-`on: 'update'` get a new value, unless they're given one. Updates return the
-rows they updated, and take `returning` like [inserts](#insert) do.
+`on: 'update'` get a new value, unless they're given one, and rows get their
+next [version](#row-versions). Updates return the rows they updated, and take
+`returning` like [inserts](#insert) do.
 
 Updates and deletes only take `where()`: they refuse queries that join,
 select, group, order or limit, as databases disagree on what those do. A query
 without a `where()` updates every row.
+
+### Optimistic locks
+
+To update a row only if nothing else did since it was read, look for the
+[version](#row-versions) that was read:
+
+```ts
+const user = await from(users).where(users.id, '=', id).one(db);
+
+const [updated] = await from(users)
+  .where(users.id, '=', user.id)
+  .where(users.__version, '=', user.__version)
+  .update(db, { set: { name: 'Jane' } });
+
+if (!updated) throw new Error('Someone else changed it, read it again');
+```
+
+Of many updates that look for the same version, even at once, a single one
+finds it. The others don't throw: they update no rows, so it's up to you to
+check that a row was returned. With `returning: false` there's no telling, which
+is how [deletes](#delete) go unless they're given `returning: true`.
+
+No rows are returned either when the row was deleted, which takes another read
+to tell apart. Inserts that update the row they [conflict](#on-conflict) with
+do so whatever its version.
 
 
 ## Delete

@@ -26,6 +26,7 @@ suite('column types', (ctx) => {
       text: string | null,
       timestamp: DateTime | null,
       uuid: string | null,
+      __version: number,
     }>();
   });
 
@@ -33,7 +34,7 @@ suite('column types', (ctx) => {
     const [created] = await into(samples).values({ ...sample, embedded: sample, list: [sample, sample] }).insert(ctx.db);
     const read = await from(samples).one(ctx.db);
 
-    expect(created).toEqual({ id: expect.any(Number), ...sample, embedded: sample, list: [sample, sample] });
+    expect(created).toEqual({ id: expect.any(Number), ...sample, embedded: sample, list: [sample, sample], __version: 1 });
     expect(read).toEqual(created!);
   });
 
@@ -41,9 +42,9 @@ suite('column types', (ctx) => {
     const [created] = await into(samples).values([{ }, { embedded: { }, list: [{ }] }]).insert(ctx.db);
     const [first, second] = await from(samples).orderBy(samples.id).all(ctx.db);
 
-    expect(first).toEqual({ id: expect.any(Number), ...nulls, embedded: null, list: null });
+    expect(first).toEqual({ id: expect.any(Number), ...nulls, embedded: null, list: null, __version: 1 });
     expect(first).toEqual(created!);
-    expect(second).toEqual({ id: expect.any(Number), ...nulls, embedded: nulls, list: [nulls] });
+    expect(second).toEqual({ id: expect.any(Number), ...nulls, embedded: nulls, list: [nulls], __version: 1 });
   });
 
   test('survive a round trip through a collect', async () => {

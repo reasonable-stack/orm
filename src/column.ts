@@ -58,6 +58,7 @@ export type ColumnDef = {
   autoincrement?: true,
   nullable?: true,
   primaryKey?: true,
+  readonly?: true,          // written by the ORM alone
   unique?: true,
   fields?: ColumnDefs,      // embedded fields
   many?: true,              // a list of embeds, rather than one
@@ -86,6 +87,7 @@ export type Props = {
   generated?: true,
   nullable?: true,
   primaryKey?: true,
+  readonly?: true,
 };
 
 export type Columns = { [key: string]: Props };
@@ -365,30 +367,47 @@ const named = <N extends string>(name: N) => ({
 export const t = Object.assign(named, named(''));
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
+// VERSIONS                                                                   //
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
+
+/** The column that every table keeps the versions of its rows in: 1 for a new row, and one more with each update. */
+export const VERSION: ColumnDef = { ...t('__version').integer()[DEF], readonly: true };
+
+export type Versioned<C extends Columns> = C & {
+  __version: { name: '__version', primitive: 'INTEGER', features: { }, input: number, output: number, readonly: true },
+};
+
+/** The columns that can be given a value. */
+export const writable = (cols: ColumnDefs): ColumnDefs =>
+  Object.fromEntries(Object.entries(cols).filter(([, col]) => !col.readonly));
+
+// // // // // // // // // // // // // // // // // // // // // // // // // // //
 // INFERENCE                                                                  //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
 type Optional = { autoincrement: true } | { default: true } | { generated: true } | { nullable: true };
 
+type ReadonlyKeys<C extends Columns> = { [K in keyof C]: C[K] extends { readonly: true } ? K : never }[keyof C];
 type OptionalKeys<C extends Columns> = { [K in keyof C]: C[K] extends Optional ? K : never }[keyof C];
 
 export type InferRow<C extends Columns> = u.expand<{ [K in keyof C]: Output<C[K]> }>;
 
 export type InferInsert<C extends Columns> = u.expand<
-  & { [K in Exclude<keyof C, OptionalKeys<C>>]:  Input<C[K]> }
-  & { [K in Extract<keyof C, OptionalKeys<C>>]?: Input<C[K]> }
+  & { [K in Exclude<keyof C, OptionalKeys<C> | ReadonlyKeys<C>>]: Input<C[K]> }
+  & { [K in Extract<keyof C, OptionalKeys<C>>]?:                  Input<C[K]> }
 >;
 
 export type InferUpdate<C extends Columns> = u.expand<{
-  [K in keyof C as C[K] extends { primaryKey: true } ? never : K]?: Input<C[K]>;
+  [K in keyof C as C[K] extends { primaryKey: true } | { readonly: true } ? never : K]?: Input<C[K]>;
 }>;
 
 // the zod shape of rows, with defaults for what's missing
 export type SchemaShape<C extends Columns> = u.expand<{
-  [K in keyof C]: C[K] extends { default: true }                             ? z.ZodDefault<z.ZodType<Output<C[K]>, Input<C[K]>>>
-                : C[K] extends { generated: true } | { autoincrement: true } ? z.ZodType<Output<C[K]>, Input<C[K]>>
-                : C[K] extends { nullable: true }                            ? z.ZodDefault<z.ZodType<Output<C[K]>, Input<C[K]>>>
-                :                                                              z.ZodType<Output<C[K]>, Input<C[K]>>;
+  [K in Exclude<keyof C, ReadonlyKeys<C>>]:
+      C[K] extends { default: true }                             ? z.ZodDefault<z.ZodType<Output<C[K]>, Input<C[K]>>>
+    : C[K] extends { generated: true } | { autoincrement: true } ? z.ZodType<Output<C[K]>, Input<C[K]>>
+    : C[K] extends { nullable: true }                            ? z.ZodDefault<z.ZodType<Output<C[K]>, Input<C[K]>>>
+    :                                                              z.ZodType<Output<C[K]>, Input<C[K]>>;
 }>;
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //

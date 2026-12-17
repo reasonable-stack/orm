@@ -21,6 +21,7 @@ const task: Task = {
   updatedAt: AT,
   scheduledTo: AT,
   lastAttemptedAt: null,
+  __version: 1,
 };
 
 describe('table', () => {
@@ -36,6 +37,7 @@ describe('table', () => {
       logins: number,
       createdAt: DateTime,
       updatedAt: DateTime,
+      __version: number,
     }>();
 
     sameType<Task, {
@@ -51,19 +53,20 @@ describe('table', () => {
       updatedAt: DateTime,
       scheduledTo: DateTime,
       lastAttemptedAt: DateTime | null,
+      __version: number,
     }>();
   });
 
   test('spreads into its columns alone', () => {
     const columns = { ...users };
 
-    expect(Reflect.ownKeys(columns)).toEqual(['id', 'name', 'email', 'auth', 'role', 'logins', 'createdAt', 'updatedAt']);
+    expect(Reflect.ownKeys(columns)).toEqual(['id', 'name', 'email', 'auth', 'role', 'logins', 'createdAt', 'updatedAt', '__version']);
     sameType<keyof typeof columns, keyof User>();
   });
 
   test('picks and omits columns', () => {
     expect(Object.keys(users.pick({ id: true, email: true }))).toEqual(['id', 'email']);
-    expect(Object.keys(users.omit({ id: true, email: true }))).toEqual(['name', 'auth', 'role', 'logins', 'createdAt', 'updatedAt']);
+    expect(Object.keys(users.omit({ id: true, email: true }))).toEqual(['name', 'auth', 'role', 'logins', 'createdAt', 'updatedAt', '__version']);
 
     sameType<typeof picked.infer, Pick<User, 'id' | 'email'>>();
     sameType<typeof omitted.infer, Omit<User, 'id' | 'email'>>();
@@ -120,6 +123,7 @@ describe('columnsMappingOf', () => {
       logins: 'logins',
       createdAt: 'created_at',
       updatedAt: 'updated_at',
+      __version: '__version',
     });
 
     sameType<typeof mapping, ColumnsMapping<typeof users>>();
@@ -132,6 +136,7 @@ describe('columnsMappingOf', () => {
       logins: 'logins',
       createdAt: 'created_at',
       updatedAt: 'updated_at',
+      __version: '__version',
     }>();
   });
 
@@ -140,10 +145,10 @@ describe('columnsMappingOf', () => {
     const omitted = users.omit({ id: true, name: true, email: true, auth: true, role: true, logins: true });
 
     expect(columnsMappingOf(picked)).toEqual({ id: 'id', createdAt: 'created_at' });
-    expect(columnsMappingOf(omitted)).toEqual({ createdAt: 'created_at', updatedAt: 'updated_at' });
+    expect(columnsMappingOf(omitted)).toEqual({ createdAt: 'created_at', updatedAt: 'updated_at', __version: '__version' });
 
     sameType<ColumnsMapping<typeof picked>, { id: 'id', createdAt: 'created_at' }>();
-    sameType<ColumnsMapping<typeof omitted>, { createdAt: 'created_at', updatedAt: 'updated_at' }>();
+    sameType<ColumnsMapping<typeof omitted>, { createdAt: 'created_at', updatedAt: 'updated_at', __version: '__version' }>();
   });
 
   test('is the same under an alias', () => {
@@ -180,12 +185,12 @@ describe('Table#schema', () => {
     }>();
   });
 
-  test('outputs rows', () => {
+  test('outputs what\'s written of rows', () => {
     const schema = users.schema();
     const user = schema.parse({ id: ID, name: 'Jane Foster', email: 'jane.foster@example.com', createdAt: AT.toString(), updatedAt: AT });
 
     expect(user).toEqual({ id: ID, name: 'Jane Foster', email: 'jane.foster@example.com', auth: null, role: 'user', logins: 0, createdAt: AT, updatedAt: AT });
-    sameType<typeof user, User>();
+    sameType<typeof user, Omit<User, '__version'>>();
   });
 
   test('requires values that inserts generate', () => {
@@ -321,7 +326,7 @@ describe('defineType', () => {
   test('defines columns with the features it lists', () => {
     const things = table('things', { slug: slug('slug').unique().generated({ on: 'insert' }) });
 
-    sameType<typeof things.infer, { slug: string }>();
+    sameType<typeof things.infer, { slug: string, __version: number }>();
     expect(things.schema().safeParse({ slug: 'a-slug' }).success).toBe(true);
     expect(things.schema().safeParse({ slug: 'A Slug' }).success).toBe(false);
   });
