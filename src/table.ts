@@ -99,6 +99,9 @@ export const table = <N extends string, S extends Shape>(name: N, shape: S & NoI
   const versioned = Object.keys(defs).find(key => defs[key]!.name === VERSION.name);
   if (versioned) u.raise(`"${versioned}" is named "${VERSION.name}", which tables keep the versions of their rows in`);
 
+  const encrypted = Object.values(defs).find(col => col.primitive === 'ENCRYPTED' && options.indexes?.some(index => index.columns.includes(col.name)));
+  if (encrypted) u.raise(`"${encrypted.name}" is encrypted, so it can't be indexed`);
+
   return tableOf({ name, alias: name, defs: { ...defs, [VERSION.name]: VERSION }, options });
 };
 

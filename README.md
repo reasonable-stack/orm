@@ -47,6 +47,7 @@ const jane = await from(users)
   - [Embedded documents](#embedded-documents)
   - [Refinements](#refinements)
   - [Indexes](#indexes)
+  - [Encrypted columns](#encrypted-columns)
   - [Row versions](#row-versions)
   - [Types and schemas](#types-and-schemas)
 - [Insert](#insert)
@@ -244,16 +245,17 @@ are refused.
 
 Columns are required, unless they're told otherwise:
 
-| modifier             | effect                                                         |
-| :------------------- | :------------------------------------------------------------- |
-| `.nullable()`        | takes `null`, which it is when left out of an insert           |
-| `.default(value)`    | what it is when left out of an insert                          |
-| `.primaryKey()`      | part of the primary key, which updates can't change            |
-| `.unique()`          | no two rows have the same value                                |
-| `.autoincrement()`   | counted up by the database, when left out of an insert         |
-| `.generated({ on })` | made up by its type, when left out of an insert                |
-| `.nonempty()`        | refuses the empty string, which only the schema checks         |
-| `.refine(schema)`    | validated by a zod schema too, see [Refinements](#refinements) |
+| modifier             | effect                                                                |
+| :------------------- | :-------------------------------------------------------------------- |
+| `.nullable()`        | takes `null`, which it is when left out of an insert                  |
+| `.default(value)`    | what it is when left out of an insert                                 |
+| `.primaryKey()`      | part of the primary key, which updates can't change                   |
+| `.unique()`          | no two rows have the same value                                       |
+| `.autoincrement()`   | counted up by the database, when left out of an insert                |
+| `.generated({ on })` | made up by its type, when left out of an insert                       |
+| `.nonempty()`        | refuses the empty string, which only the schema checks                |
+| `.encrypted()`       | only the app can read it, see [Encrypted columns](#encrypted-columns) |
+| `.refine(schema)`    | validated by a zod schema too, see [Refinements](#refinements)        |
 
 A default that's a function is called for each row, and any other is copied
 for each row. Many columns that are `.primaryKey()` make a composite key.
@@ -267,18 +269,20 @@ are given a value for all rows of an insert, or for none.
 Only the modifiers that make sense for a type are there, and TypeScript won't
 let you call others:
 
-| type                                           | `.primaryKey()` | `.unique()` | `.autoincrement()` | `.generated()` | `.nonempty()` | `.refine()` |
-| :--------------------------------------------- | :-------------- | :---------- | :----------------- | :------------- | :------------ | :---------- |
-| `.bigint()`, `.integer()`                      | yes             | yes         | yes                |                |               | yes         |
-| `.string()`, `.text()`, `.citext()`, `.enum()` | yes             | yes         |                    |                | yes           | yes         |
-| `.uuidv7()`                                    | yes             | yes         |                    | yes            |               | yes         |
-| `.date()`, `.timestamp()`                      | yes             | yes         |                    | yes            |               |             |
-| `.decimal()`, `.float()`                       |                 | yes         |                    |                |               | yes         |
-| `.binary()`                                    |                 | yes         |                    |                |               |             |
-| `.json()`, `.record()`                         |                 |             |                    |                |               | yes         |
-| `.boolean()`, `.embedsOne()`, `.embedsMany()`  |                 |             |                    |                |               |             |
+| type                                          | `.primaryKey()` | `.unique()` | `.autoincrement()` | `.generated()` | `.nonempty()` | `.encrypted()` | `.refine()` |
+| :-------------------------------------------- | :-------------- | :---------- | :----------------- | :------------- | :------------ | :------------- | :---------- |
+| `.bigint()`, `.integer()`                     | yes             | yes         | yes                |                |               |                | yes         |
+| `.text()`                                     | yes             | yes         |                    |                | yes           | yes            | yes         |
+| `.string()`, `.citext()`, `.enum()`           | yes             | yes         |                    |                | yes           |                | yes         |
+| `.uuidv7()`                                   | yes             | yes         |                    | yes            |               |                | yes         |
+| `.date()`, `.timestamp()`                     | yes             | yes         |                    | yes            |               |                |             |
+| `.decimal()`, `.float()`                      |                 | yes         |                    |                |               |                | yes         |
+| `.binary()`                                   |                 | yes         |                    |                |               |                |             |
+| `.json()`, `.record()`                        |                 |             |                    |                |               |                | yes         |
+| `.boolean()`, `.embedsOne()`, `.embedsMany()` |                 |             |                    |                |               |                |             |
 
-All of them take `.nullable()` and `.default()`.
+All of them take `.nullable()` and `.default()`. Once `.encrypted()`, columns only
+take `.nullable()`, `.nonempty()` and `.refine()`.
 
 ### Embedded documents
 
@@ -300,7 +304,7 @@ other column (`tasks.payload.kind`). Those of an `.embedsMany()` column aren't,
 but updates can [`push`](#update) documents onto its list.
 
 Fields are stored under their name in the database (`happened_at`), and can't
-be generated, nor autoincrement. None can be called `parse`.
+be generated, autoincrement, nor be encrypted. None can be called `parse`.
 
 ### Refinements
 
@@ -347,6 +351,98 @@ its table and columns (`tasks_status_scheduled_to_idx`), unless it's given a
 `name`, and names have to be unique in the whole database. `using` picks the
 index's method, e.g. `'gin'`. `.unique()` columns have a unique index of their
 own, and [searchable](#search) tables a GIN index of their words.
+
+### Encrypted columns
+
+These are experimental: how they're declared, and how `harness()` is given their
+key, may change in any version. What they encrypted will still be read.
+
+`.encrypted()` keeps a `.text()` column's values encrypted, with a key that only
+your app has. Neither the database, its backups and replicas, nor whoever can
+query it, can read them:
+
+```ts
+const accounts = table('accounts', {
+  id:           t('id').uuidv7().primaryKey().generated({ on: 'insert' }),
+  provider:     t('provider').string(),
+  accessToken:  t('access_token').text().encrypted(),
+  refreshToken: t('refresh_token').text().encrypted().nullable(),
+});
+
+const { harness } = defineDatabase({ client, schema: { accounts } });
+const db = await harness(pool, { experimental: { secret: process.env.DATABASE_ENCRYPTION_KEY } });
+
+await accounts.create(db, { provider: 'github', accessToken: 'gho_…' });
+// → { id: string, provider: 'github', accessToken: 'gho_…', refreshToken: null, … }
+```
+
+They're written and read as any other text, and are `BYTEA` in the database. The
+key is 32 bytes in base64, and `harness()` fails without one when the schema has
+encrypted columns. Make one with:
+
+```sh
+openssl rand -base64 32
+```
+
+Values are lost along with their key, so keep it as safe as they are, and out
+of the database's backups.
+
+The same text is never encrypted into the same value twice, so there's nothing
+to compare or sort by. Encrypted columns can be selected, collected, counted, and
+compared to null with `IS` and `IS NOT`. Anything else throws, and they can't be
+unique, indexed, [searchable](#search), nor part of the primary key. They have no
+default either, since migrations, which fill it in, don't have the key.
+
+What's hidden are the values alone. Anyone who can query the database still
+sees which ones are null, and how long the others are. A value that was tampered
+with, or that's of another key, throws when it's read, but nothing tells that it
+was swapped with another encrypted value. [Raw SQL](#raw-sql) reads and writes
+the encrypted bytes as they are.
+
+Migrations can't encrypt a column that already exists, nor add a required one to
+a table that does. Move its values over to another column instead, deploying each
+of these with a migration of its own:
+
+1. Add a column that's `.encrypted().nullable()`, and write to both.
+2. Fill it in for the rows where it's null, with updates through the ORM.
+3. Make it required and the old one nullable, and only use the new one.
+4. Drop the old column. Its values stay in older backups.
+
+The migration of step 3 fails, and changes nothing, when there are rows left to
+fill in. A column that stays nullable has no such check, so see that there are
+none before dropping the old one:
+
+```sql
+SELECT COUNT(*) FROM accounts WHERE old_token IS NOT NULL AND access_token IS NULL;
+```
+
+#### Rotating keys
+
+Along with the key that encrypts, `secret` takes others that only decrypt:
+
+```ts
+const db = await harness(pool, { experimental: { secret: { key: NEW, readonly: [OLD] } } });
+```
+
+Each value tells which key it's of, so a table can have values of many. To
+replace a key while the app is running:
+
+1. Deploy `{ key: OLD, readonly: [NEW] }`, so that all instances can read the new
+   key's values before there are any.
+2. Deploy `{ key: NEW, readonly: [OLD] }`.
+3. Update all rows with the values they have, which encrypts them again. The
+   [version](#optimistic-locks) keeps newer values from being overwritten:
+
+   ```ts
+   for (const { id, accessToken, refreshToken, __version } of await from(accounts).all(db)) {
+     await from(accounts)
+       .where(accounts.id, '=', id)
+       .where(accounts.__version, '=', __version)
+       .update(db, { set: { accessToken, refreshToken }, returning: false });
+   }
+   ```
+
+4. Deploy `NEW` alone.
 
 ### Row versions
 

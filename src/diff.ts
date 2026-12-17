@@ -92,7 +92,14 @@ const keysChange = (before: TableState, after: TableState): boolean =>
 
 const assertFilled = (table: Target, added: ColumnState[]): void => {
   const empty = added.find(col => !col.nullable && !col.autoincrement && !col.generated && col.default === undefined && table.backfills[col.name] === undefined);
+  if (empty?.encrypted) u.raise(`"${table.name}.${empty.name}" is required, yet there's no value for the rows that already exist. Make it nullable until they're filled in`);
   if (empty) u.raise(`"${table.name}.${empty.name}" is required, yet there's no value for the rows that already exist. Give it a default that's not a function, or make it nullable until they're filled in`);
+};
+
+// it takes the app's key to turn one into the other
+const assertSameEncryption = (table: Target, { kept }: ColumnComparison): void => {
+  const changed = kept.find(({ before, after }) => !!before.encrypted !== !!after.encrypted)?.after;
+  if (changed) u.raise(`"${table.name}.${changed.name}" can't ${changed.encrypted ? 'become' : 'stop being'} encrypted, since migrations have no key. Add another column that's nullable, fill it in through the ORM, and once nothing uses this one, drop it`);
 };
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
@@ -167,6 +174,8 @@ const changeTable = (before: TableState, after: Target): string[] => {
   const compared = compare(before.columns, after.columns);
   // what the database fills in is none of the schema's, so nothing's renamed to it
   assertOneWay(`"${after.name}"`, { ...compared, added: compared.added.filter(col => col.default === undefined) });
+
+  assertSameEncryption(after, compared);
 
   const columns = regenerate(compared);
   const { kept, added, regenerated } = columns;

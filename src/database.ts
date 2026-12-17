@@ -1,7 +1,10 @@
 import { type Migrations, migrate, snapshot } from './migrations.js';
+import { type Secret, codecOf } from './secret.js';
 import type { Options, Primitive } from './column.js';
 import { type Schema, genSchemaDDL } from './ddl.js';
+import { DEFS, NAME } from './expression.js';
 import { quote } from './sql.js';
+import { u } from './utils.js';
 
 export type Row = Record<string, unknown>;
 
@@ -10,6 +13,10 @@ export type Codec = {
   encode: (value: any) => unknown,
   decode: (value: any, options: Options) => unknown,
 };
+
+// values are only encrypted by databases harnessed with a secret, whichever the
+// client
+type Codecs = Record<Exclude<Primitive, 'ENCRYPTED'>, Codec> & { ENCRYPTED?: Codec };
 
 export type Connection = {
   exec: (sql: string, params: unknown[]) => Promise<Row[]>,
@@ -21,7 +28,7 @@ export type Connection = {
  * Everything that depends on the driver, whose connections are `H`.
  */
 export type Client<H = any> = {
-  codecs: Record<Primitive, Codec>,
+  codecs: Codecs,
   /**
    * Readies a connection for the ORM, which takes it over, and creates its
    * database when the server has none by its name.
@@ -92,14 +99,34 @@ class Harnessed extends Database implements HarnessedDatabase {
   }
 }
 
+// fails before anything's written or read, rather than once something is
+const withSecret = (client: Client, schema: Schema, secret: Secret | undefined): Client => {
+  if (secret !== undefined) return { ...client, codecs: { ...client.codecs, ENCRYPTED: codecOf(secret) } };
+
+  const encrypted = Object.values(schema).flatMap(table => Object.values(table[DEFS])
+    .filter(col => col.primitive === 'ENCRYPTED')
+    .map(col => `"${table[NAME]}.${col.name}"`));
+
+  return encrypted.length === 0 ? client : u.raise(`${encrypted.join(', ')} can't be encrypted without an \`experimental.secret\`, see \`harness\``);
+};
+
+type HarnessOptions = {
+  loggers?: ILogger[],
+  /** Options that may change in any version. */
+  experimental?: {
+    /** What `encrypted()` columns are encrypted with. */
+    secret?: Secret,
+  },
+};
+
 export const defineDatabase = <H, S extends Schema>({ client, schema, migrations }: Definition<H, S>) => ({
   /**
    * Readies a connection of the client's for the ORM, e.g. a `Pool` of pg,
    * which then closes it. Creates the database when the server has none by its
    * name.
    */
-  harness: async (handle: H, { loggers = [] }: { loggers?: ILogger[] } = { }): Promise<HarnessedDatabase> =>
-    new Harnessed(client, loggers, await client.harness(handle), handle),
+  harness: async (handle: H, { loggers = [], experimental = { } }: HarnessOptions = { }): Promise<HarnessedDatabase> =>
+    new Harnessed(withSecret(client, schema, experimental.secret), loggers, await client.harness(handle), handle),
 
   /** The statements that create all tables and indexes of the schema, to be run one by one. */
   genSchemaDDL: (): string[] => genSchemaDDL(schema),

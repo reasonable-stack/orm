@@ -1,4 +1,4 @@
-import { type Leaf, type Returning, type Selectable, type Selection, Sql, execReturning, leavesOf, quote, read, renderLeaves, selectionOf } from './sql.js';
+import { type Leaf, type Returning, type Selectable, type Selection, Sql, assertTransparent, execReturning, leavesOf, quote, read, renderLeaves, selectionOf } from './sql.js';
 import { type Changes, type UntypedChanges, renderChanges } from './changes.js';
 import type { Columns, Output } from './column.js';
 import type { IDatabase } from './database.js';
@@ -18,7 +18,8 @@ import {
   type Op,
   type Operand,
   type Ordering,
-  type RhsFor,
+  type Plain,
+  type RhsOf,
   type RowOf,
   type Table,
   type ValueFor,
@@ -173,18 +174,18 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
   // ROWS                                                                    //
   // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-  where<L extends Operand<A>, O extends Op>(lhs: L, op: O, rhs: RhsFor<ValueIn<L, N>, O, A>): QueryBuilder<T, A, N, S, G>;
+  where<L extends Operand<A>, O extends Op>(lhs: L, op: O, rhs: RhsOf<L, O, A, N>): QueryBuilder<T, A, N, S, G>;
   where(condition: Condition<A>): QueryBuilder<T, A, N, S, G>;
   where(...args: ConditionArgs): any {
     return this.with({ where: [...this.query.where, this.scoped(conditionOf(args))] });
   }
 
-  groupBy(by: Operand<A> | Operand<A>[]): QueryBuilder<T, A, N, S, true> {
+  groupBy(by: Plain<A> | Plain<A>[]): QueryBuilder<T, A, N, S, true> {
     return this.with({ groupBy: [...this.query.groupBy, ...listOf(by).map(item => this.scoped(item[NODE]))] });
   }
 
   /** Takes keys of the projection as well. */
-  having<L extends Operand<A>, O extends Op>(lhs: L, op: O, rhs: RhsFor<ValueIn<L, N>, O, A>): QueryBuilder<T, A, N, S, G>;
+  having<L extends Operand<A>, O extends Op>(lhs: L, op: O, rhs: RhsOf<L, O, A, N>): QueryBuilder<T, A, N, S, G>;
   having<K extends Keys<S>, O extends Op>(key: K, op: O, rhs: ValueFor<KeyValue<S, K, N, G>, O>): QueryBuilder<T, A, N, S, G>;
   having(condition: Condition<A | KeyAlias<Keys<S>>>): QueryBuilder<T, A, N, S, G>;
   having(...args: ConditionArgs): any {
@@ -192,7 +193,7 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
   }
 
   /** Ascending, unless told otherwise. Takes keys of the projection as well, e.g. `e.asc('key')`. */
-  orderBy(by: Operand<A> | Ordering<A | KeyAlias<Keys<S>>> | (Operand<A> | Ordering<A | KeyAlias<Keys<S>>>)[]): QueryBuilder<T, A, N, S, G> {
+  orderBy(by: Plain<A> | Ordering<A | KeyAlias<Keys<S>>> | (Plain<A> | Ordering<A | KeyAlias<Keys<S>>>)[]): QueryBuilder<T, A, N, S, G> {
     const orderBy = listOf<Operand | Ordering>(by).map(orderingOf);
     orderBy.forEach(({ node }) => this.scoped(node));
 
@@ -328,6 +329,14 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
     return child?.kind === 'leaf' ? child : u.raise(`"${key}" isn't a key of the projection, or isn't a value`);
   }
 
+  // it's referred to by name, so nothing else would tell that it's encrypted
+  private ordered(key: string): Leaf {
+    const leaf = this.resolve(key);
+    assertTransparent(leaf.node);
+
+    return leaf;
+  }
+
   // without what makes no difference as to how many rows there are
   private bare(sql: Sql): string {
     const leaves = this.leaves();
@@ -340,7 +349,7 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
     const { table, joins, where, groupBy, having, orderBy, limit, offset } = this.query;
 
     const order = ({ node, direction }: Query['orderBy'][number]) =>
-      `${node.kind === 'key' ? quote(this.resolve(node.key).name) : sql.node(node)} ${direction}`;
+      `${node.kind === 'key' ? quote(this.ordered(node.key).name) : sql.node(node)} ${direction}`;
 
     return `SELECT ${renderLeaves(sql, leaves)} FROM ${sql.table(table)}`
       + joins.map(join => ` ${join.kind} JOIN ${sql.table(join.table)} ON ${sql.node(join.on)}`).join('')

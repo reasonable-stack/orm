@@ -20,6 +20,7 @@ export type ColumnState = {
   primaryKey?: true,
   autoincrement?: true,
   unsigned?: true,
+  encrypted?: true,   // its type is that of binaries too
   default?: string,   // the SQL of what the database fills it in with, unlike defaults of the schema
   generated?: string, // the expression Postgres generates it by
 };
@@ -32,6 +33,7 @@ const TYPES: Record<Primitive, string> = {
   CITEXT:    'CITEXT',
   DATE:      'DATE',
   DECIMAL:   'NUMERIC({precision}, {scale})',
+  ENCRYPTED: 'BYTEA',
   FLOAT:     'DOUBLE PRECISION',
   INTEGER:   'INTEGER',
   JSON:      'JSONB',
@@ -69,6 +71,7 @@ const columnState = (col: ColumnDef): ColumnState => ({
   ...col.primaryKey       && { primaryKey: true },
   ...col.autoincrement    && { autoincrement: true },
   ...col.options.unsigned && { unsigned: true },
+  ...col.primitive === 'ENCRYPTED' && { encrypted: true },
   ...col === VERSION      && { default: '1' },
 });
 

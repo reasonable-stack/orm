@@ -72,6 +72,19 @@ export const tasks = table('tasks', {
   ],
 });
 
+export type Account = typeof accounts.infer;
+
+export const accounts = table('accounts', {
+  id:           t('id').integer().primaryKey(),
+  userId:       t('user_id').uuidv7().nullable(),
+  provider:     t('provider').string().unique(),
+  accessToken:  t('access_token').text().encrypted(),
+  refreshToken: t('refresh_token').text().encrypted().nullable(),
+});
+
+// what they're encrypted with
+export const SECRET = Buffer.alloc(32, 'secret').toString('base64');
+
 // every type there is, both as columns and as embedded fields
 const types = () => ({
   bigint:    t('a_bigint').bigint().nullable(),
@@ -138,7 +151,7 @@ type Engine = {
   connect: (loggers: Logger[]) => Promise<HarnessedDatabase>;
 };
 
-const schema = { users, tasks, samples };
+const schema = { users, tasks, samples, accounts };
 
 const onPostgres = defineDatabase({ client: bunPostgres, schema });
 const onPg = defineDatabase({ client: pg, schema });
@@ -148,25 +161,25 @@ const engines: Engine[] = [
     driver: 'postgres',
     database: onPostgres,
     connect: async (loggers) => {
-      return onPostgres.harness(new SQL(`${SERVER}/${DATABASE}`), { loggers });
+      return onPostgres.harness(new SQL(`${SERVER}/${DATABASE}`), { loggers, experimental: { secret: SECRET } });
     },
   },
   {
     driver: 'pg',
     database: onPg,
     connect: async (loggers) => {
-      return onPg.harness(new Pool({ connectionString: `${SERVER}/${DATABASE}` }), { loggers });
+      return onPg.harness(new Pool({ connectionString: `${SERVER}/${DATABASE}` }), { loggers, experimental: { secret: SECRET } });
     },
   },
 ];
 
 const recreate = async (db: IDatabase, { database }: Engine) => {
-  for (const name of ['users', 'tasks', 'samples']) await db.exec(`DROP TABLE IF EXISTS ${name}`, []);
+  for (const name of ['users', 'tasks', 'samples', 'accounts']) await db.exec(`DROP TABLE IF EXISTS ${name}`, []);
   for (const sql of database.genSchemaDDL()) await db.exec(sql, []);
 };
 
 const empty = async (db: IDatabase) => {
-  for (const name of ['users', 'tasks', 'samples']) await db.exec(`DELETE FROM ${name}`, []);
+  for (const name of ['users', 'tasks', 'samples', 'accounts']) await db.exec(`DELETE FROM ${name}`, []);
 };
 
 type Context = {

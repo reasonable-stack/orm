@@ -8,8 +8,10 @@ import { u } from './utils.js';
 
 export type Upsert<C extends Columns> = Changes<C> & { replace?: (keyof InferUpdate<C> & string)[] };
 
+type EncryptedKeys<C extends Columns> = { [K in keyof C]: C[K] extends { primitive: 'ENCRYPTED' } ? K : never }[keyof C];
+
 export type Conflict<C extends Columns, Do = 'nothing' | 'throw'> = {
-  on: (keyof InferInsert<C> & string)[],
+  on: (Exclude<keyof InferInsert<C>, EncryptedKeys<C>> & string)[],
   do: Do | Upsert<C>,
 };
 
@@ -54,7 +56,11 @@ const conditionOf = (table: Table, columns: string[]): string => {
 const renderConflict = (sql: Sql, table: Table, conflict: UntypedConflict | undefined): string => {
   if (!conflict || conflict.do === 'throw') return '';
 
-  const columns = conflict.on.map(key => (table[DEFS][key] ?? u.raise(`"${key}" isn't a column of "${table[NAME]}"`)).name);
+  const columns = conflict.on.map((key) => {
+    const { name, primitive } = table[DEFS][key] ?? u.raise(`"${key}" isn't a column of "${table[NAME]}"`);
+
+    return primitive === 'ENCRYPTED' ? u.raise(`"${key}" is encrypted, so rows can't conflict on it`) : name;
+  });
   const target = ` ON CONFLICT (${columns.map(quote).join(', ')})${conditionOf(table, columns)} DO`;
 
   return conflict.do === 'nothing' ? `${target} NOTHING` : `${target} UPDATE SET ${renderChanges(sql, table, table[NAME], conflict.do)}`;

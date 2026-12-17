@@ -55,6 +55,15 @@ export type AliasesOf<O> = O extends Operand<infer A, any, any> ? A : never;
 export type ValueOf<O>   = O extends Operand<any, infer V, any> ? V : never;
 export type NullsOf<O>   = O extends Operand<any, any, infer N> ? N : never;
 
+declare const OPAQUE: unique symbol;
+
+// reads values the database can't make sense of, which are encrypted. There's
+// little to do with them other than to read them
+type Opaque = { readonly [OPAQUE]: true };
+
+/** An operand the database can compare, sort by, and so on. */
+export type Plain<A extends string = string, V = unknown> = Operand<A, V> & { readonly [OPAQUE]?: never };
+
 // the value an operand reads in a query that may leave the rows of `N` out
 export type ValueIn<O, N extends string> = [NullsOf<O>] extends [never]           ? ValueOf<O>
                                          : [Exclude<NullsOf<O>, N>] extends [never] ? ValueOf<O> | null
@@ -112,7 +121,7 @@ export type RowOf<T extends Table> = InferRow<ColumnsIn<T>>;
 export const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && NAME in value;
 
 // embedded fields also read null when anything they're embedded in does
-export type RefTo<A extends string, P extends Props, Null = never> = Operand<A, Output<P> | Null, A> & EmbedRefs<A, P, Null>;
+export type RefTo<A extends string, P extends Props, Null = never> = Operand<A, Output<P> | Null, A> & EmbedRefs<A, P, Null> & (P extends { primitive: 'ENCRYPTED' } ? Opaque : unknown);
 
 type EmbedRefs<A extends string, P extends Props, Null> =
     P extends { fields: infer F extends Columns, many: true } ? Parse<InferRow<F>>
@@ -167,7 +176,13 @@ export type ValueFor<V, O extends Op> =
 // same as above, or another operand
 export type RhsFor<V, O extends Op, A extends string = string> =
   | ValueFor<V, O>
-  | (O extends Comparison ? Operand<A, NonNullable<V> | null> : never);
+  | (O extends Comparison ? Plain<A, NonNullable<V> | null> : never);
+
+// encrypted values only compare to null
+type RhsOfOpaque<V, O extends Op> = O extends 'IS' | 'IS NOT' ? Extract<V, null> : never;
+
+// same as above, for an operand in a query that may leave the rows of `N` out
+export type RhsOf<L, O extends Op, A extends string = string, N extends string = never> = L extends Opaque ? RhsOfOpaque<ValueIn<L, N>, O> : RhsFor<ValueIn<L, N>, O, A>;
 
 // keys of the projection read as aliases of their own, so that they only go
 // where there's a projection
@@ -222,8 +237,8 @@ type Conditional<O extends Operand> = unknown extends ValueOf<O> ? unknown
 // lose track of the operand's aliases
 type Compare = {
   <C extends Operand>(condition: C & Conditional<C>): Operand<AliasesOf<C>, boolean | null, never>,
-  <L extends Operand, O extends Op>(lhs: L, op: O, rhs: ValueFor<ValueOf<L>, O>): Operand<AliasesOf<L>, boolean | null, never>,
-  <L extends Operand, O extends Comparison, R extends Operand<string, NonNullable<ValueOf<L>> | null>>(lhs: L, op: O, rhs: R): Operand<AliasesOf<L> | AliasesOf<R>, boolean | null, never>,
+  <L extends Operand, O extends Op>(lhs: L, op: O, rhs: L extends Opaque ? RhsOfOpaque<ValueOf<L>, O> : ValueFor<ValueOf<L>, O>): Operand<AliasesOf<L>, boolean | null, never>,
+  <L extends Plain, O extends Comparison, R extends Plain<string, NonNullable<ValueOf<L>> | null>>(lhs: L, op: O, rhs: R): Operand<AliasesOf<L> | AliasesOf<R>, boolean | null, never>,
   <K extends string, O extends Op>(key: K, op: O, rhs: ValueFor<unknown, O>): Operand<KeyAlias<K>, boolean | null, never>,
 };
 
@@ -242,7 +257,7 @@ export type Emptiable = { readonly [EMPTY]: true };
 // aggregates of the rows for which a condition is true. `Null` is what they
 // read when there are none
 type Aggregate<A extends string, V, N extends string, Null = never> = Operand<A, V, N> & ([Null] extends [never] ? unknown : Emptiable) & {
-  filter<L extends Operand, O extends Op>(lhs: L, op: O, rhs: RhsFor<ValueOf<L>, O>): Aggregate<A | AliasesOf<L>, V | Null, N, Null>,
+  filter<L extends Operand, O extends Op>(lhs: L, op: O, rhs: RhsOf<L, O>): Aggregate<A | AliasesOf<L>, V | Null, N, Null>,
   filter<C extends Condition>(condition: C): Aggregate<A | AliasesOf<C>, V | Null, N, Null>,
 };
 
@@ -255,7 +270,7 @@ type Average<V> = NonNullable<V> extends Decimal ? Decimal : number;
 type Count   = <O extends Operand>(arg: O) => Aggregate<AliasesOf<O>, number, never>;
 type Sum     = <O extends Operand<string, Numeric | null>>(arg: O) => Aggregate<AliasesOf<O>, NonNullable<ValueOf<O>>, never>;
 type Avg     = <O extends Operand<string, Numeric | null>>(arg: O) => Aggregate<AliasesOf<O>, Average<ValueOf<O>> | Extract<ValueOf<O>, null>, NullsOf<O>, null>;
-type Extreme = <O extends Operand<string, Orderable | null>>(arg: O) => Aggregate<AliasesOf<O>, ValueOf<O>, NullsOf<O>, null>;
+type Extreme = <O extends Plain<string, Orderable | null>>(arg: O) => Aggregate<AliasesOf<O>, ValueOf<O>, NullsOf<O>, null>;
 
 // a list of rows, which leaves those out that a join did
 type Collect = {
@@ -371,7 +386,7 @@ export const orderingOf = (item: Operand | Ordering): { node: Node, direction: D
   ORDER in item ? item[ORDER] : { node: item[NODE], direction: 'ASC' };
 
 type Order = {
-  <O extends Operand>(operand: O): Ordering<AliasesOf<O>>,
+  <O extends Plain>(operand: O): Ordering<AliasesOf<O>>,
   <K extends string>(key: K): Ordering<KeyAlias<K>>,
 };
 

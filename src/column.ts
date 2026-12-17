@@ -9,6 +9,7 @@ export type Primitive =
   | 'CITEXT'    // text that compares without regard to case
   | 'DATE'
   | 'DECIMAL'   // aka numeric, takes `precision` and `scale`
+  | 'ENCRYPTED' // text that only the app can read
   | 'FLOAT'
   | 'INTEGER'   // supports `autoincrement` and `unsigned`
   | 'JSON'
@@ -19,12 +20,13 @@ export type Primitive =
 
 // what a column of the type can be told to be. `generated` is the type's own
 // generator, which types that autoincrement don't have. Only strings can be
-// `nonempty`
+// `nonempty` or `encrypted`
 export type Features<T = any> = {
   primaryKey?: true,
   unique?:     true,
   nullable?:   true,
   nonempty?:   [T] extends [string] ? true : never,
+  encrypted?:  [T] extends [string] ? true : never,
   refine?:     true,
 } & (
   | { autoincrement?: true,  generated?: never   }
@@ -106,11 +108,22 @@ export type Output<P extends Props> = P extends { nullable: true } ? P['output']
 export type Column<P extends Props> = {
   readonly [DEF]: ColumnDef,
   readonly [PROPS]: P,
-  default(value: Output<P> | (() => Output<P>)): Column<P & { default: true }>,
-} & Pick<Methods<P>, keyof Methods<P> & keyof P['features']>;
+} & Pick<Methods<P>, keyof Methods<P> & (Exclude<keyof P['features'], Unfeatured<P>> | Defaultable<P>)>;
+
+// migrations fill in existing rows with defaults, yet have no key to encrypt
+// them with
+type Defaultable<P extends Props> = P extends { primitive: 'ENCRYPTED' } ? never : 'default';
+type Unfeatured<P extends Props>  = P extends { default: true } | { primaryKey: true } ? 'encrypted' : never;
 
 interface Methods<P extends Props> {
   autoincrement(): Column<P & { autoincrement: true }>;
+  default(value: Output<P> | (() => Output<P>)): Column<P & { default: true }>;
+  /**
+   * Keeps its values encrypted, with the `experimental.secret` that `harness()` is given.
+   *
+   * @experimental It may change in any version, but what it encrypted will still be read.
+   */
+  encrypted(): Column<Encrypted<P>>;
   generated(options: { on: 'insert' | 'update' }): Column<P & { generated: true }>;
   nonempty(): Column<P>;
   nullable(): Column<P & { nullable: true }>;
@@ -128,6 +141,14 @@ type Refined<P extends Props, S extends z.ZodType> = Omit<P, 'input' | 'output'>
   output: z.output<S>,
 };
 
+type Encrypted<P extends Props> = Omit<P, 'primitive' | 'features'> & {
+  name: P['name'],
+  primitive: 'ENCRYPTED',
+  features: { nullable: true, nonempty: true, refine: true },
+  input: P['input'],
+  output: P['output'],
+};
+
 const isDocument = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 
@@ -139,13 +160,29 @@ const clone = (value: unknown): unknown => Array.isArray(value) ? value.map(clon
 
 const defaultOf = (value: unknown): (() => unknown) => typeof value === 'function' ? () => value() : () => clone(value);
 
+// the same text is never encrypted into the same value twice, so there's no
+// telling whether two of them are the same
+const assertEncryptable = (def: ColumnDef): void => {
+  if (def.primitive !== 'ENCRYPTED') return;
+
+  if (def.default)    u.raise(`"${def.name}" is encrypted, so it can't have a default`);
+  if (def.primaryKey) u.raise(`"${def.name}" is encrypted, so it can't be a primary key`);
+  if (def.unique)     u.raise(`"${def.name}" is encrypted, so it can't be unique`);
+};
+
+const encrypted = ({ name, primitive }: ColumnDef): Partial<ColumnDef> =>
+  primitive === 'TEXT' ? { primitive: 'ENCRYPTED' } : u.raise(`"${name}" can't be encrypted, only text() can`);
+
 const column = <P extends Props>(def: ColumnDef): Column<P> => {
+  assertEncryptable(def);
+
   const set = (props: Partial<ColumnDef>) => column<any>({ ...def, ...props });
 
   return {
     [DEF]: def,
     default:       (value: unknown) => set({ default: defaultOf(value), constant: typeof value !== 'function' }),
     autoincrement: () => set({ autoincrement: true }),
+    encrypted:     () => set(encrypted(def)),
     generated:     ({ on }: { on: 'insert' | 'update' }) => set({ generated: on }),
     nonempty:      () => set({ schema: z.string().min(1).pipe(def.schema as any) }),
     nullable:      () => set({ nullable: true }),
@@ -271,7 +308,7 @@ const string = defineType(({ length = 255 }: { length?: number }) => ({
 const text = defineType({
   primitive: 'TEXT',
   schema: z.string(),
-  features: { primaryKey: true, unique: true, nullable: true, nonempty: true, refine: true },
+  features: { primaryKey: true, unique: true, nullable: true, nonempty: true, encrypted: true, refine: true },
   embed: self<string>,
 });
 
@@ -322,6 +359,7 @@ const assertEmbeddable = (fields: ColumnDefs): ColumnDefs => {
     if (field.generated)      u.raise(`"${key}" is an embedded field, which can't be generated (give it a default instead)`);
     if (field.autoincrement)  u.raise(`"${key}" is an embedded field, which can't autoincrement`);
     if (field.primitive === 'CITEXT') u.raise(`"${key}" is an embedded field, which can't ignore case (only columns can)`);
+    if (field.primitive === 'ENCRYPTED') u.raise(`"${key}" is an embedded field, which can't be encrypted (only columns can)`);
   }
 
   return fields;

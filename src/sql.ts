@@ -1,6 +1,6 @@
 import { type Node, type Operand, type Ref, type Table, ALIAS, NAME, NODE, isOperand, isTable, presenceOf } from './expression.js';
 import { type ColumnDef, type Primitive, embed, unembed } from './column.js';
-import type { Client, IDatabase, Row } from './database.js';
+import type { Client, Codec, IDatabase, Row } from './database.js';
 import { Date, DateTime, Decimal } from '@reasonable-stack/types';
 import { u } from './utils.js';
 
@@ -8,14 +8,28 @@ import { u } from './utils.js';
 // VALUES                                                                     //
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 
-export const encode = ({ codecs }: Client, col: ColumnDef, value: unknown): unknown => value === null || value === undefined
+const codecOf = ({ codecs }: Client, { name, primitive }: ColumnDef): Codec =>
+  codecs[primitive] ?? u.raise(`"${name}" can't be encrypted without an \`experimental.secret\`, see \`harness\``);
+
+export const encode = (client: Client, col: ColumnDef, value: unknown): unknown => value === null || value === undefined
   ? null
-  : codecs[col.primitive].encode(col.primitive === 'JSON' ? embed(col, value) : value);
+  : codecOf(client, col).encode(col.primitive === 'JSON' ? embed(col, value) : value);
 
-const decode = ({ codecs }: Client, col: ColumnDef, value: unknown): unknown => {
+const decrypt = (client: Client, col: ColumnDef, value: unknown): unknown => {
+  const { decode } = codecOf(client, col);
+
+  try {
+    return decode(value, col.options);
+  } catch (cause) {
+    throw new Error(`"${col.name}" can't be decrypted, ${(cause as Error).message}`, { cause });
+  }
+};
+
+const decode = (client: Client, col: ColumnDef, value: unknown): unknown => {
   if (value === null || value === undefined) return null;
+  if (col.primitive === 'ENCRYPTED') return decrypt(client, col, value);
 
-  const decoded = codecs[col.primitive].decode(value, col.options);
+  const decoded = codecOf(client, col).decode(value, col.options);
 
   return col.primitive === 'JSON' ? unembed(col, decoded) : decoded;
 };
@@ -54,7 +68,7 @@ const decodeNode = (client: Client, node: Node, value: any): unknown => {
   switch (node.kind) {
     case 'ref':      return decode(client, leafOf(node), value);
     case 'fragment': return node.col ? decode(client, node.col, value) : value;
-    case 'collect':  return (client.codecs.JSON.decode(value, { }) as Row[]).map(row => decodeCollected(node.fields, row));
+    case 'collect':  return (client.codecs.JSON.decode(value, { }) as Row[]).map(row => decodeCollected(client, node.fields, row));
     case 'call':
       switch (node.fn) {
         case 'COUNT': return Number(value);
@@ -67,8 +81,23 @@ const decodeNode = (client: Client, node: Node, value: any): unknown => {
   }
 };
 
-const decodeCollected = (fields: [string, Ref][], row: Row): Row =>
-  Object.fromEntries(fields.map(([key, ref]) => [key, unembed(leafOf(ref), row[key])]));
+const decodeCollected = (client: Client, fields: [string, Ref][], row: Row): Row => Object.fromEntries(fields.map(([key, ref]) => {
+  const leaf = leafOf(ref);
+  const value = row[key];
+
+  return [key, leaf.primitive === 'ENCRYPTED' && typeof value === 'string' ? decode(client, leaf, Buffer.from(value, 'base64')) : unembed(leaf, value)];
+}));
+
+// whether the database can't make sense of its values, which are encrypted
+const isOpaque = (node: Node): boolean => columnLike(node)?.primitive === 'ENCRYPTED';
+
+const nameOf = (node: Node): string => node.kind === 'ref'  ? `"${node.alias}.${node.key}"`
+                                     : node.kind === 'call' ? nameOf(node.arg)
+                                     :                        'A fragment';
+
+export const assertTransparent = (node: Node): Node => isOpaque(node)
+  ? u.raise(`${nameOf(node)} is encrypted, so it can only be selected, collected, counted, or compared to null`)
+  : node;
 
 // // // // // // // // // // // // // // // // // // // // // // // // // // //
 // SQL                                                                        //
@@ -105,6 +134,7 @@ const EMBED: Partial<Record<Primitive, string>> = {
   BIGINT:    '{value}::text',
   BINARY:    "translate(encode({value}, 'base64'), E'\\n', '')",
   DECIMAL:   '{value}::text',
+  ENCRYPTED: "translate(encode({value}, 'base64'), E'\\n', '')",
   TIMESTAMP: `to_char({value} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 };
 
@@ -136,7 +166,7 @@ export class Sql {
   loose(value: unknown): string {
     const primitive = primitiveOf(value);
 
-    return primitive ? this.param(this.db.client.codecs[primitive].encode(value), primitive) : this.param(value);
+    return primitive ? this.param(this.db.client.codecs[primitive]!.encode(value), primitive) : this.param(value);
   }
 
   param(value: unknown, primitive?: Primitive): string {
@@ -157,7 +187,12 @@ export class Sql {
     return nodes.map(node => this.node(node)).join(' AND ');
   }
 
+  // something to work with, as opposed to just read
   node(node: Node): string {
+    return this.read(assertTransparent(node));
+  }
+
+  read(node: Node): string {
     switch (node.kind) {
       case 'ref':      return this.ref(node);
       case 'compare':  return this.compare(node);
@@ -181,7 +216,7 @@ export class Sql {
   }
 
   private compare({ lhs, op, rhs }: Extract<Node, { kind: 'compare' }>): string {
-    const left = this.node(lhs);
+    const left = (op === 'IS' || op === 'IS NOT') && rhs.kind === 'value' && rhs.value === null ? this.read(lhs) : this.node(lhs);
     if (rhs.kind !== 'value') return `${left} ${op} ${this.node(rhs)}`;
 
     const col = columnLike(lhs);
@@ -222,7 +257,7 @@ export class Sql {
   }
 
   private call({ fn, arg, filter }: Extract<Node, { kind: 'call' }>): string {
-    const sql = `${fn}(${this.node(arg)})${filter ? ` FILTER (WHERE ${this.node(filter)})` : ''}`;
+    const sql = `${fn}(${fn === 'COUNT' ? this.read(arg) : this.node(arg)})${filter ? ` FILTER (WHERE ${this.node(filter)})` : ''}`;
 
     return fn === 'SUM' ? `COALESCE(${sql}, 0)` : sql;
   }
@@ -283,7 +318,7 @@ export const leavesOf = (selection: Selection): Leaf[] => selection.kind === 'le
 export const renderLeaves = (sql: Sql, leaves: Leaf[]): string => leaves.length === 0
   // an empty list isn't valid SQL, though there still are rows to it
   ? '1'
-  : leaves.map(({ name, node }) => `${sql.node(node)} AS ${quote(name)}`).join(', ');
+  : leaves.map(({ name, node }) => `${sql.read(node)} AS ${quote(name)}`).join(', ');
 
 export const read = (client: Client, selection: Selection, row: Row): unknown => {
   if (selection.kind === 'leaf') return decodeNode(client, selection.node, row[selection.name]);
