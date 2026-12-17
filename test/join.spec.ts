@@ -49,6 +49,19 @@ suite('joins', (ctx) => {
     expect(rows).toEqual([{ parentId: a.id, childId: a1.id }, { parentId: a.id, childId: a2.id }, { parentId: b.id, childId: null }]);
   });
 
+  test('are inner ones unless told otherwise', async () => {
+    const on = e(child.parentId, '=', parent.id);
+    const columns = { parentId: parent.id, childId: child.id };
+    const rows = await from(parent).join(child, on).select(columns).orderBy([parent.id, child.id]).all(ctx.db);
+    const inner = await from(parent).innerJoin(child, on).select(columns).orderBy([parent.id, child.id]).all(ctx.db);
+    sameType<typeof rows, typeof inner>();
+    sameType<typeof rows, { parentId: Task['id'], childId: Task['id'] }[]>();
+
+    expect(rows).toEqual([{ parentId: a.id, childId: a1.id }, { parentId: a.id, childId: a2.id }]);
+    expect(rows).toEqual(inner);
+    expect(ctx.sqls.at(-1)).toBe(ctx.sqls.at(-2)!);
+  });
+
   // h2
   test('leave neither row out', async () => {
     const rows = await from(parent)

@@ -780,8 +780,9 @@ const rows = await from(child)
 // → (Task & { parent: Task | null })[]
 ```
 
-`innerJoin()` only reads rows that have a match in the other table, `leftJoin()`
-all rows of the tables so far, and `rightJoin()` all rows of the joined one.
+`innerJoin()`, or `join()` for short, only reads rows that have a match in the
+other table, `leftJoin()` all rows of the tables so far, and `rightJoin()` all
+rows of the joined one.
 The types say what a join may leave out: columns of such a table may be
 `null`, and so may such a table, when it's selected as a whole. Columns are
 only part of a query once their table is.

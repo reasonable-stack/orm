@@ -157,17 +157,22 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
 
   /** Only rows of either table that have a match in the other. */
   innerJoin<J extends Table>(table: J, on: Condition<A | AliasOf<J>>): QueryBuilder<T, A | AliasOf<J>, N, S, G> {
-    return this.join('INNER', table, on);
+    return this.joining('INNER', table, on);
+  }
+
+  /** Same as `innerJoin()`. */
+  join<J extends Table>(table: J, on: Condition<A | AliasOf<J>>): QueryBuilder<T, A | AliasOf<J>, N, S, G> {
+    return this.innerJoin(table, on);
   }
 
   /** All rows of the tables so far, whether or not they have a match in the joined one. */
   leftJoin<J extends Table>(table: J, on: Condition<A | AliasOf<J>>): QueryBuilder<T, A | AliasOf<J>, N | AliasOf<J>, S, G> {
-    return this.join('LEFT', table, on);
+    return this.joining('LEFT', table, on);
   }
 
   /** All rows of the joined table, whether or not they have a match in the ones so far. */
   rightJoin<J extends Table>(table: J, on: Condition<A | AliasOf<J>>): QueryBuilder<T, A | AliasOf<J>, A, S, G> {
-    return this.join('RIGHT', table, on);
+    return this.joining('RIGHT', table, on);
   }
 
   // // // // // // // // // // // // // // // // // // // // // // // // // //
@@ -298,7 +303,7 @@ class QueryBuilder<T extends Table, A extends string = AliasOf<T>, N extends str
     return assertInScope(scopeOf(this.query), node);
   }
 
-  private join(kind: Join['kind'], table: Table, on: Operand): any {
+  private joining(kind: Join['kind'], table: Table, on: Operand): any {
     const taken = scopeOf(this.query).some(other => other[ALIAS] === table[ALIAS]);
     if (taken) u.raise(`"${table[ALIAS]}" is already part of the query, give it another alias`);
 
