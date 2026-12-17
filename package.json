@@ -1,6 +1,6 @@
 {
   "name": "@reasonable-stack/orm",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "A reasonably good ORM for Postgres.",
   "author": "Rafael Willians <me@rwillians.com>",
   "license": "MIT",
